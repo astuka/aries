@@ -1,10 +1,29 @@
 import { SkillTreeCanvas } from '@/components/skill-tree/skill-tree-canvas';
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
+import { TasksView } from '@/components/todos/tasks-view';
+import { useEffect, useState } from 'react';
+import { cn } from '@/lib/utils';
+
+type View = 'tree' | 'tasks';
+const VIEWS: { id: View; label: string }[] = [{ id: 'tree', label: 'Tree' }, { id: 'tasks', label: 'Tasks' }];
+
+function readView(): View {
+  const v = new URLSearchParams(window.location.search).get('view');
+  return v === 'tasks' ? 'tasks' : 'tree';
+}
 
 const MOBILE_HEADER_HEIGHT = '3.5rem';
 
 export function DashboardPage() {
   const { state, isMobile } = useSidebar();
+  const [view, setView] = useState<View>(readView);
+
+  // Keep ?view= in the URL so a view can be linked/bookmarked (and agents can screenshot it).
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (view === 'tree') url.searchParams.delete('view'); else url.searchParams.set('view', view);
+    window.history.replaceState(null, '', url);
+  }, [view]);
 
   const getLeftOffset = () => {
     if (isMobile) return '0px';
@@ -31,7 +50,19 @@ export function DashboardPage() {
           transition: 'left 200ms ease-linear',
         }}
       >
-        <SkillTreeCanvas />
+        {view === 'tree' ? <SkillTreeCanvas /> : <TasksView />}
+        <div className="absolute left-1/2 top-4 z-40 flex -translate-x-1/2 gap-1 rounded-lg border border-slate-700 bg-slate-900/90 p-1">
+          {VIEWS.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => setView(v.id)}
+              className={cn('rounded-md px-3 py-1 text-sm', view === v.id ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white')}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
       </div>
     </>
   );

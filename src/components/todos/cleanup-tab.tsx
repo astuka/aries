@@ -288,7 +288,8 @@ export function CleanupTab() {
   const { todos, isLoading } = useTodos();
 
   const todosToClean = todos
-    .filter((todo) => !todo.difficulty || !todo.priority || !todo.dueDate)
+    // Undated is allowed (backlog / 'next time' / Observed / Wishlist) once difficulty and priority are set.
+    .filter((todo) => !todo.difficulty || !todo.priority)
     .sort((a, b) => {
       // Sort by creation date, oldest first
       const aCreatedAt = a.createdAt ? new Date(a.createdAt).getTime() : 0;
