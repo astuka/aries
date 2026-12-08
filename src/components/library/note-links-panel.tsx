@@ -59,22 +59,22 @@ export function NoteLinksPanel({ noteId }: { noteId: string }) {
   };
 
   return (
-    <div className="mt-8 border-t border-slate-800 pt-4 text-sm">
+    <div className="mt-8 border-t border-[hsl(var(--paper-edge))] pt-4 text-sm">
       <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Linked</h2>
+        <h2 className="text-xs font-semibold uppercase tracking-[0.15em] font-display text-[hsl(var(--paper-ink)/0.6)]">Linked</h2>
         <Button size="sm" variant="ghost" onClick={() => setAdding(!adding)}><Plus className="mr-1 h-3 w-3" />Link</Button>
       </div>
       {adding && (
         <div className="mb-3 flex gap-2">
           <select aria-label="Link type" value={type} onChange={(e) => { setType(e.target.value as LinkTarget); setTarget(''); }}
-            className="rounded border border-slate-700 bg-slate-900 px-2 text-sm">
+            className="rounded border border-[hsl(var(--paper-edge))] bg-transparent px-2 text-sm">
             <option value="todo">Task</option><option value="node">Tree node</option><option value="note">Note</option><option value="url">URL</option>
           </select>
           {type === 'url' ? (
             <Input aria-label="URL" placeholder="https://…" value={target} onChange={(e) => setTarget(e.target.value)} />
           ) : (
             <select aria-label="Link target" value={target} onChange={(e) => setTarget(e.target.value)}
-              className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-2 text-sm">
+              className="min-w-0 flex-1 rounded border border-[hsl(var(--paper-edge))] bg-transparent px-2 text-sm">
               <option value="">Choose…</option>
               {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
             </select>
@@ -82,30 +82,30 @@ export function NoteLinksPanel({ noteId }: { noteId: string }) {
           <Button size="sm" onClick={submit}>Add</Button>
         </div>
       )}
-      {outgoing.length === 0 && !adding && <p className="text-xs text-slate-500">Nothing linked yet.</p>}
+      {outgoing.length === 0 && !adding && <p className="text-xs text-[hsl(var(--paper-ink)/0.5)]">Nothing linked yet.</p>}
       <ul className="space-y-1">
         {outgoing.map((l) => {
           const Icon = ICON[l.target_type];
           return (
             <li key={l.id} className="group flex items-center gap-2">
-              <Icon className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-              <button type="button" onClick={() => go(l.target_type, l.target_id)} className="truncate text-left text-sky-300 hover:underline">
+              <Icon className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--paper-ink)/0.5)]" />
+              <button type="button" onClick={() => go(l.target_type, l.target_id)} className="truncate text-left text-[hsl(352_44%_34%)] hover:underline">
                 {label(l.target_type, l.target_id)}
               </button>
               <button type="button" aria-label="Remove link" onClick={async () => { await removeLink(l.id); reload(); }}
-                className="ml-auto opacity-0 group-hover:opacity-100"><X className="h-3.5 w-3.5 text-slate-500 hover:text-red-400" /></button>
+                className="ml-auto opacity-0 group-hover:opacity-100"><X className="h-3.5 w-3.5 text-[hsl(var(--paper-ink)/0.5)] hover:text-red-700" /></button>
             </li>
           );
         })}
       </ul>
       {incoming.length > 0 && (
         <>
-          <h2 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-400">Linked from</h2>
+          <h2 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-[0.15em] font-display text-[hsl(var(--paper-ink)/0.6)]">Linked from</h2>
           <ul className="space-y-1">
             {incoming.map((l) => (
               <li key={l.id} className="flex items-center gap-2">
-                <FileText className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-                <button type="button" onClick={() => openNote(l.note_id)} className="truncate text-left text-sky-300 hover:underline">{l.note!.title}</button>
+                <FileText className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--paper-ink)/0.5)]" />
+                <button type="button" onClick={() => openNote(l.note_id)} className="truncate text-left text-[hsl(352_44%_34%)] hover:underline">{l.note!.title}</button>
               </li>
             ))}
           </ul>
