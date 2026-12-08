@@ -190,6 +190,14 @@ export interface SkillNode {
   // Star Map state; any value parks the node (no damage/decay). Optional Miro source id.
   status?: SkillNodeStatus | null;
   sourceId?: string | null;
+  // factory fields (Factory view; see lib/node-status.ts computeLeverParked). All optional, so the Star Map ignores them.
+  factoryX?: number | null; // grid column on the factory floor (null/undefined = not placed)
+  factoryY?: number | null; // grid row
+  factoryOut?: Array<{ to: string; port?: string | null }> | null; // conveyor belts leaving this machine (port = lever output id)
+  factoryKind?: 'lever' | null; // 'lever' = a factory-only switch, stored as type 'habit' so reset damage/decay never touch it
+  leverOutputs?: Array<{ id: string; label: string }> | null; // a lever's labelled outputs (2+)
+  leverChoice?: string | null; // the output pulled this round; cleared by Next round
+  // end factory fields
 }
 
 export interface SkillEdge {

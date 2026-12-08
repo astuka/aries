@@ -18,3 +18,66 @@ export const STATUS_STYLE: Record<SkillNodeStatus, { label: string; color: strin
 export function isParked(node: Pick<SkillNode, 'status'>): boolean {
   return Boolean(node.status);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Factory levers. A lever is a factory-only node (factoryKind 'lever', stored as type 'habit').
+// Conveyor belts live on the source node (factoryOut). Pulling a lever picks one output for this
+// round; every machine that is reachable on the floor but ONLY through unchosen outputs is parked
+// for the round (no reset damage, no decay, not pending). Next round clears every lever.
+// ---------------------------------------------------------------------------------------------
+
+export function isLever(node: Pick<SkillNode, 'factoryKind'> | undefined | null): boolean {
+  return node?.factoryKind === 'lever';
+}
+
+export function isPlaced(node: Pick<SkillNode, 'factoryX' | 'factoryY'>): boolean {
+  return typeof node.factoryX === 'number' && typeof node.factoryY === 'number';
+}
+
+/**
+ * Ids of placed nodes that are parked by a lever this round.
+ * parked = (reachable from the floor's roots following every belt) minus (reachable when each
+ * pulled lever only passes its chosen output). Nodes in root-less cycles are never parked.
+ */
+export function computeLeverParked(nodes: Record<string, SkillNode>): Set<string> {
+  const parked = new Set<string>();
+  const all = Object.values(nodes);
+  if (!all.some(n => isLever(n) && n.leverChoice && isPlaced(n))) return parked;
+
+  const placed = all.filter(isPlaced);
+  const placedIds = new Set(placed.map(n => n.id));
+  const incoming = new Map<string, number>();
+  for (const n of placed) {
+    for (const b of n.factoryOut ?? []) {
+      if (placedIds.has(b.to)) incoming.set(b.to, (incoming.get(b.to) ?? 0) + 1);
+    }
+  }
+  const roots = placed.filter(n => !incoming.get(n.id)).map(n => n.id);
+
+  const walk = (respectLevers: boolean) => {
+    const seen = new Set<string>(roots);
+    const stack = [...roots];
+    while (stack.length) {
+      const id = stack.pop()!;
+      const n = nodes[id];
+      if (!n) continue;
+      const choice = respectLevers && isLever(n) ? n.leverChoice : null;
+      for (const b of n.factoryOut ?? []) {
+        if (!placedIds.has(b.to)) continue;
+        if (choice && b.port !== choice) continue;
+        if (!seen.has(b.to)) { seen.add(b.to); stack.push(b.to); }
+      }
+    }
+    return seen;
+  };
+
+  const full = walk(false);
+  const live = walk(true);
+  for (const id of full) if (!live.has(id)) parked.add(id);
+  return parked;
+}
+
+/** Parked by a Star Map status OR by a factory lever this round. */
+export function isNodeParked(node: Pick<SkillNode, 'id' | 'status'>, leverParked?: Set<string> | null): boolean {
+  return isParked(node) || Boolean(leverParked?.has(node.id));
+}
