@@ -124,7 +124,7 @@ export function pendingResetPenalty(node: SkillNode, resetCount: number): number
 }
 
 // Factory fields survive snapshots (so restoring a reset keeps the factory floor).
-const FACTORY_KEYS = ['factoryX', 'factoryY', 'factoryOut', 'factoryKind', 'leverOutputs', 'leverChoice'] as const;
+const FACTORY_KEYS = ['factoryX', 'factoryY', 'factoryOut', 'factoryKind', 'leverOutputs', 'leverChoice', 'questX', 'questY', 'questIcon', 'questShape', 'questSize', 'questChapter', 'questDescription', 'questRequires'] as const; // + achievements fields
 type FactoryPart = Partial<Pick<SkillNode, typeof FACTORY_KEYS[number]>>;
 function factoryPart(src: FactoryPart): FactoryPart {
   const out: Record<string, unknown> = {};
