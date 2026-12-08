@@ -9,6 +9,7 @@ type Node = {
   id: string; type: NodeType; x: number; y: number; label: string; checked: boolean;
   url?: string | null; lastResetCount?: number | null; streak?: number; highlighted?: boolean;
   resetsSinceLastCompletion?: number | null; checkedThisReset?: boolean; timesCheckedThisReset?: number;
+  status?: string | null; sourceId?: string | null;
   [key: string]: unknown;
 };
 type Edge = { id: string; source: string; target: string };
@@ -25,6 +26,8 @@ type Tool = {
 
 const NODE_TYPES: NodeType[] = ['goal', 'skill', 'routine', 'task', 'habit'];
 const LEAF_TYPES: NodeType[] = ['task', 'routine', 'habit'];
+// Star Map states (keep in sync with src/lib/node-status.ts). Any status parks a node: no reset damage, not pending.
+const NODE_STATUSES = ['in_progress', 'blocked', 'too_vague', 'on_hold', 'continuous', 'complete', 'draft'] as const;
 
 // ---------- helpers ----------
 
@@ -138,6 +141,7 @@ function publicNode(tree: Tree, n: Node, parent?: string | null) {
     ...(n.url ? { url: n.url } : {}),
     ...(n.type === 'routine' ? { streak: n.streak ?? 0 } : {}),
     ...(n.highlighted ? { highlighted: true } : {}),
+    ...(n.status ? { status: n.status, parked: true } : {}),
     ...(LEAF_TYPES.includes(n.type) && n.resetsSinceLastCompletion ? { resets_since_done: n.resetsSinceLastCompletion } : {}),
   };
 }
@@ -151,7 +155,7 @@ function outline(tree: Tree) {
   const walk = (id: string, depth: number) => {
     const n = tree.nodes[id];
     const mark = isDone(tree, n) ? '[x]' : '[ ]';
-    const extra = [n.type === 'routine' ? `streak ${n.streak ?? 0}` : '', n.highlighted ? 'highlighted' : '', n.url ? n.url : '']
+    const extra = [n.status ? `status ${n.status}` : '', n.type === 'routine' ? `streak ${n.streak ?? 0}` : '', n.highlighted ? 'highlighted' : '', n.url ? n.url : '']
       .filter(Boolean).join(', ');
     lines.push(`${'  '.repeat(depth)}- ${mark} ${n.label} (${n.type}, ${id}${extra ? `, ${extra}` : ''})`);
     for (const c of (children[id] ?? []).sort((a, b) => tree.nodes[a].label.localeCompare(tree.nodes[b].label))) walk(c, depth + 1);
@@ -301,7 +305,7 @@ export const TOOLS: Tool[] = [
       ]);
       const nodes = Object.values(tree.nodes);
       const byType = Object.fromEntries(NODE_TYPES.map((t) => [t, nodes.filter((n) => n.type === t).length]));
-      const pending = nodes.filter((n) => (n.type === 'task' || n.type === 'routine') && !isDone(tree, n));
+      const pending = nodes.filter((n) => (n.type === 'task' || n.type === 'routine') && !n.status && !isDone(tree, n));
       return {
         profile: profile.data
           ? { name: profile.data.name, health: profile.data.health, gold: profile.data.gold_count, damage_taken: profile.data.damage_taken }
@@ -363,13 +367,14 @@ export const TOOLS: Tool[] = [
   {
     name: 'update_node',
     title: 'Edit a node',
-    description: 'Rename a node, change its type, set or clear its URL, or highlight it for today\'s plan. Does not check nodes off (that has game effects; the user does it in the app).',
+    description: 'Rename a node, change its type, set or clear its URL or Star Map status, or highlight it for today\'s plan. A node with a status is parked (no reset damage); clearing the status activates it in the game. Does not check nodes off (that has game effects; the user does it in the app).',
     inputSchema: obj({
       node_id: S.str('Node id'),
       label: S.str('New label'),
       type: S.enum(NODE_TYPES.filter((t) => t !== 'goal'), 'New type'),
       url: S.str('New URL; empty string clears it'),
       highlighted: S.bool('Highlight for today\'s plan'),
+      status: S.str('Star Map status: ' + NODE_STATUSES.join(' | ') + '; empty string clears it (activates the node)'),
     }, ['node_id']),
     annotations: WRITE,
     async run(ctx, args) {
@@ -380,6 +385,8 @@ export const TOOLS: Tool[] = [
       const link = clearUrl ? undefined : url(args);
       const highlighted = args.highlighted;
       if (highlighted !== undefined && typeof highlighted !== 'boolean') throw new ToolError('"highlighted" must be true or false');
+      const clearStatus = args.status === '';
+      const status = clearStatus ? undefined : oneOf(args, 'status', NODE_STATUSES);
       return await mutateTree(ctx, (tree) => {
         const n = requireNode(tree, id);
         if (type && n.type === 'goal') throw new ToolError('The goal node\'s type cannot change.');
@@ -387,6 +394,7 @@ export const TOOLS: Tool[] = [
         if (type) n.type = type;
         if (clearUrl) n.url = null; else if (link) n.url = link;
         if (typeof highlighted === 'boolean') n.highlighted = highlighted;
+        if (clearStatus) n.status = null; else if (status) n.status = status;
         return publicNode(tree, n);
       });
     },

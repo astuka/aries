@@ -1563,6 +1563,7 @@ export function SkillTreeCanvas() {
                                 streak={node.streak}
                                 daysSinceLastCompletion={node.daysSinceLastCompletion}
                                 resetsSinceLastCompletion={node.resetsSinceLastCompletion}
+                                status={node.status}
                             />
                         ))}
                         

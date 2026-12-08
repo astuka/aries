@@ -1,4 +1,5 @@
 
+import { isParked } from '@/lib/node-status';
 
 import { useSkillTree, getDecayHealthPenalty } from '@/hooks/use-skill-tree';
 import { useUser } from '@/hooks/use-user';
@@ -37,6 +38,7 @@ export function FinalHealthCalculator() {
     Object.values(nodes).forEach(node => {
       // Only count task and routine nodes (not habits - they are optional)
       if (node.type !== 'task' && node.type !== 'routine') return;
+      if (isParked(node)) return; // Star Map status = parked, no damage
 
       // Tasks: not checked = pending
       if (node.type === 'task' && !node.checked) {

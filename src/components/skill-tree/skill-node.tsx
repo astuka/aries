@@ -2,7 +2,8 @@
 
 import React from 'react';
 import { cn } from '@/lib/utils';
-import { SkillNodeType } from '@/lib/types';
+import type { SkillNodeType, SkillNodeStatus } from '@/lib/types';
+import { STATUS_STYLE } from '@/lib/node-status';
 import { Check, Plus, Link } from 'lucide-react';
 
 interface SkillNodeProps {
@@ -30,6 +31,7 @@ interface SkillNodeProps {
     streak?: number;
     daysSinceLastCompletion?: number | null; // Legacy - kept for backward compatibility
     resetsSinceLastCompletion?: number | null; // New reset-based tracking
+    status?: SkillNodeStatus | null; // Star Map state: parked, shown as a dashed coloured ring
 }
 
 // Get neglect color based on days since last completion
@@ -53,6 +55,7 @@ function getDecayColor(days: number | null | undefined): string {
 }
 
 export function SkillNodeComponent({
+    status,
     id,
     type,
     x,
@@ -97,7 +100,8 @@ export function SkillNodeComponent({
     // Get neglect color for habit nodes (silent - only visual)
     const neglectColorClass = isHabit && !checked ? getNeglectColor(resetsSince) : '';
     // Get decay color for routine/task nodes (visual indicator of increasing health loss)
-    const decayColorClass = (isRoutine || isTask) && !checked ? getDecayColor(resetsSince) : '';
+    const decayColorClass = (isRoutine || isTask) && !checked && !status ? getDecayColor(resetsSince) : '';
+    const statusStyle = status ? STATUS_STYLE[status] : null;
 
     if (type === 'goal') {
         typeClasses = checked
@@ -147,6 +151,14 @@ export function SkillNodeComponent({
             onTouchMove={onTouchMove}
             onTouchEnd={onTouchEnd}
         >
+            {/* Star Map status ring (parked node) */}
+            {statusStyle && (
+                <div
+                    title={statusStyle.label}
+                    className="absolute rounded-full border-2 border-dashed pointer-events-none"
+                    style={{ width: size + 12, height: size + 12, left: -6, top: -6, borderColor: statusStyle.color }}
+                />
+            )}
             {/* Highlight Ring - outer ring for daily planning highlights */}
             {isHighlighted && (
                 <div 

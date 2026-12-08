@@ -156,6 +156,9 @@ export type InboxItem = {
 // Skill Tree Types
 export type SkillNodeType = 'goal' | 'skill' | 'routine' | 'task' | 'habit';
 
+// Star Map state (see lib/node-status.ts). Any status = parked: skipped by reset damage/decay.
+export type SkillNodeStatus = 'in_progress' | 'blocked' | 'too_vague' | 'on_hold' | 'continuous' | 'complete' | 'draft';
+
 export interface SkillNode {
   id: string;
   type: SkillNodeType;
@@ -184,6 +187,9 @@ export interface SkillNode {
   daysSinceLastCompletion?: number | null;
   // Highlighted state for daily planning (cleared on daily reset)
   highlighted?: boolean;
+  // Star Map state; any value parks the node (no damage/decay). Optional Miro source id.
+  status?: SkillNodeStatus | null;
+  sourceId?: string | null;
 }
 
 export interface SkillEdge {
@@ -215,6 +221,8 @@ export interface SkillNodeCompact {
   streak?: number;
   resetsSinceLastCompletion?: number | null;
   highlighted?: boolean;
+  status?: SkillNodeStatus | null;
+  sourceId?: string | null;
 }
 
 // Snapshot for rollback functionality (stored in separate subcollection)

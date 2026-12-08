@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { isParked } from '@/lib/node-status';
 import { useUser } from './use-user';
 import { useSkillTree } from './use-skill-tree';
 import { getDecayHealthPenalty } from './use-skill-tree';
@@ -31,7 +32,7 @@ export function useHealthZero() {
     const currentResetCount = resetCount ?? 0;
 
     const skillTreeNodes = Object.values(nodes).filter(
-      node => node.type === 'task' || node.type === 'routine' || node.type === 'habit'
+      node => (node.type === 'task' || node.type === 'routine' || node.type === 'habit') && !isParked(node)
     );
 
     const nodesWithSeverity = skillTreeNodes.map(node => {

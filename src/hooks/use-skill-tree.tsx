@@ -1,3 +1,4 @@
+import { isParked } from '@/lib/node-status';
 import {
   createContext,
   useContext,
@@ -100,6 +101,8 @@ function compactNode(node: SkillNode): SkillNodeCompact {
     compact.resetsSinceLastCompletion = node.resetsSinceLastCompletion;
   }
   if (node.highlighted) compact.highlighted = node.highlighted;
+  if (node.status) compact.status = node.status;
+  if (node.sourceId) compact.sourceId = node.sourceId;
   return compact;
 }
 
@@ -120,6 +123,8 @@ function expandNode(compact: SkillNodeCompact): SkillNode {
     resetsSinceLastCompletion: compact.resetsSinceLastCompletion ?? null,
     daysSinceLastCompletion: null,
     highlighted: compact.highlighted,
+    status: compact.status ?? null,
+    sourceId: compact.sourceId ?? null,
   };
 }
 
@@ -210,6 +215,7 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
     const currentResetCount = data.resetCount ?? 0;
     return Object.values(data.nodes).filter(node => {
       if (node.type !== 'task' && node.type !== 'routine') return false;
+      if (isParked(node)) return false;
       if (node.type === 'task') return !node.checked;
       if (node.type === 'routine') return node.lastResetCount !== currentResetCount;
       return false;
@@ -658,9 +664,9 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
       edgeCount: Object.keys(latestData.edges).length,
     };
 
-    const routineNodes = Object.values(latestData.nodes).filter(n => n.type === 'routine');
+    const routineNodes = Object.values(latestData.nodes).filter(n => n.type === 'routine' && !isParked(n));
     const habitNodes = Object.values(latestData.nodes).filter(n => n.type === 'habit');
-    const taskNodes = Object.values(latestData.nodes).filter(n => n.type === 'task');
+    const taskNodes = Object.values(latestData.nodes).filter(n => n.type === 'task' && !isParked(n));
 
     if (routineNodes.length === 0 && habitNodes.length === 0 && taskNodes.length === 0) {
       return true;
