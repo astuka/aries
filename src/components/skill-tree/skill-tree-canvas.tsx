@@ -14,6 +14,7 @@ import { SkillNodeComponent } from './skill-node';
 import { ConnectionLine } from './connection-line';
 import { TextBoxComponent } from './text-box';
 import { SkillNodeType } from '@/lib/types';
+import { isLever } from '@/lib/node-status'; // factory levers live only on the Factory floor
 import { cn } from '@/lib/utils'; // Assuming global utils
 import { useToast } from '@/hooks/use-toast';
 import { useTouchGestures } from '@/hooks/use-touch-gestures';
@@ -1544,7 +1545,7 @@ export function SkillTreeCanvas() {
 
                     {/* HTML Layer for Nodes */}
                     <div className="pointer-events-auto">
-                        {Object.values(nodes).map(node => (
+                        {Object.values(nodes).filter(node => !isLever(node)).map(node => (
                             <SkillNodeComponent
                                 key={node.id}
                                 {...node}

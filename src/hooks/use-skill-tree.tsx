@@ -1,4 +1,4 @@
-import { isParked } from '@/lib/node-status';
+import { isParked, isLever, computeLeverParked } from '@/lib/node-status';
 import {
   createContext,
   useContext,
@@ -31,7 +31,7 @@ interface SkillTreeContextType {
   edges: Record<string, SkillEdge>;
   textBoxes: Record<string, TextBox>;
   resetCount: number;
-  addNode: (type: SkillNodeType, x: number, y: number, label?: string) => string;
+  addNode: (type: SkillNodeType, x: number, y: number, label?: string, extra?: Partial<SkillNode>) => string;
   updateNode: (id: string, data: Partial<SkillNode>, options?: UpdateNodeOptions) => void;
   updateNodes: (updates: Array<{ id: string; data: Partial<SkillNode> }>, options?: UpdateNodeOptions) => void;
   deleteNode: (id: string) => void;
@@ -53,6 +53,13 @@ interface SkillTreeContextType {
   resetAllDecay: () => void;
   resetHistory: SkillTreeSnapshot[];
   restoreSnapshot: (snapshot: SkillTreeSnapshot) => void;
+  // Factory: ids parked by a lever this round (no damage/decay, not pending), and helpers.
+  leverParkedIds: Set<string>;
+  isNodeParked: (node: Pick<SkillNode, 'id' | 'status'>) => boolean;
+  potentialDamage: number;
+  /** Functional edit of the node map against the LATEST state (safe to call several times per tick). */
+  mutateNodes: (fn: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>, options?: { debounce?: boolean }) => void;
+  pullLever: (leverId: string, choice: string | null) => void;
 }
 
 const SkillTreeContext = createContext<SkillTreeContextType | undefined>(undefined);
@@ -83,6 +90,51 @@ export function getDecayHealthPenalty(daysSinceLastCompletion: number | null | u
   return BASE_HEALTH_PENALTY + (daysSinceLastCompletion - 1) * DECAY_INCREMENT;
 }
 
+/**
+ * Health lost at the next reset if nothing else gets done: every unchecked task / routine that is
+ * not parked (Star Map status or factory lever), with decay. Shared by the sidebar calculators and
+ * the Factory HUD so they always agree.
+ */
+export function computePotentialDamage(
+  nodes: Record<string, SkillNode>,
+  resetCount: number,
+  leverParked: Set<string> = computeLeverParked(nodes),
+): number {
+  let total = 0;
+  for (const node of Object.values(nodes)) {
+    if (isParked(node) || leverParked.has(node.id)) continue;
+    total += pendingResetPenalty(node, resetCount);
+  }
+  return total;
+}
+
+/**
+ * What performDailyReset will charge this node if the round ended now (0 if done / not a task or
+ * routine). Mirrors the reset's own arithmetic (resets counted to the NEXT round), so the preview
+ * numbers equal what Next round actually takes. Parking is the caller's job.
+ */
+export function pendingResetPenalty(node: SkillNode, resetCount: number): number {
+  if (node.type !== 'task' && node.type !== 'routine') return 0;
+  const pending = node.type === 'task' ? !node.checked : node.lastResetCount !== resetCount;
+  if (!pending) return 0;
+  const resetsSince = node.lastResetCount !== null && node.lastResetCount !== undefined
+    ? Math.max(0, resetCount + 1 - node.lastResetCount)
+    : Math.max(0, (node.resetsSinceLastCompletion || 0) + 1);
+  return getDecayHealthPenalty(resetsSince);
+}
+
+// Factory fields survive snapshots (so restoring a reset keeps the factory floor).
+const FACTORY_KEYS = ['factoryX', 'factoryY', 'factoryOut', 'factoryKind', 'leverOutputs', 'leverChoice'] as const;
+type FactoryPart = Partial<Pick<SkillNode, typeof FACTORY_KEYS[number]>>;
+function factoryPart(src: FactoryPart): FactoryPart {
+  const out: Record<string, unknown> = {};
+  for (const k of FACTORY_KEYS) {
+    const v = src[k];
+    if (v !== undefined && v !== null) out[k] = v;
+  }
+  return out as FactoryPart;
+}
+
 function compactNode(node: SkillNode): SkillNodeCompact {
   const compact: SkillNodeCompact = {
     id: node.id,
@@ -103,7 +155,7 @@ function compactNode(node: SkillNode): SkillNodeCompact {
   if (node.highlighted) compact.highlighted = node.highlighted;
   if (node.status) compact.status = node.status;
   if (node.sourceId) compact.sourceId = node.sourceId;
-  return compact;
+  return Object.assign(compact, factoryPart(node));
 }
 
 function expandNode(compact: SkillNodeCompact): SkillNode {
@@ -125,6 +177,7 @@ function expandNode(compact: SkillNodeCompact): SkillNode {
     highlighted: compact.highlighted,
     status: compact.status ?? null,
     sourceId: compact.sourceId ?? null,
+    ...factoryPart(compact as FactoryPart),
   };
 }
 
@@ -148,6 +201,9 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
   const [snapshots, setSnapshots] = useState<SkillTreeSnapshot[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Latest tree, for functional edits (mutateNodes) that may run several times before a re-render.
+  const dataRef = useRef<SkillTreeData>(emptyData);
+  dataRef.current = data;
 
   // Save to database (debounced for frequent updates like dragging)
   const saveToDB = useCallback((newData: SkillTreeData) => {
@@ -175,6 +231,7 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
 
         const parsed = treeData as unknown as SkillTreeData;
         setData({
+          ...parsed,
           nodes: parsed.nodes || {},
           edges: parsed.edges || {},
           textBoxes: parsed.textBoxes || {},
@@ -211,18 +268,46 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const leverParkedIds = useMemo(() => computeLeverParked(data.nodes), [data.nodes]);
+  const isNodeParked = useCallback(
+    (node: Pick<SkillNode, 'id' | 'status'>) => isParked(node) || leverParkedIds.has(node.id),
+    [leverParkedIds],
+  );
+  const potentialDamage = useMemo(
+    () => computePotentialDamage(data.nodes, data.resetCount ?? 0, leverParkedIds),
+    [data.nodes, data.resetCount, leverParkedIds],
+  );
+
   const pendingTasksAndRoutines = useMemo(() => {
     const currentResetCount = data.resetCount ?? 0;
     return Object.values(data.nodes).filter(node => {
       if (node.type !== 'task' && node.type !== 'routine') return false;
-      if (isParked(node)) return false;
+      if (isParked(node) || leverParkedIds.has(node.id)) return false;
       if (node.type === 'task') return !node.checked;
       if (node.type === 'routine') return node.lastResetCount !== currentResetCount;
       return false;
     }).length;
-  }, [data.nodes, data.resetCount]);
+  }, [data.nodes, data.resetCount, leverParkedIds]);
 
-  const addNode = useCallback((type: SkillNodeType, x: number, y: number, label: string = '') => {
+  const mutateNodes = useCallback((fn: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>, options?: { debounce?: boolean }) => {
+    const cur = dataRef.current;
+    const nodes = fn(cur.nodes);
+    if (nodes === cur.nodes) return;
+    const newData = { ...cur, nodes };
+    dataRef.current = newData;
+    setData(newData);
+    if (options?.debounce) debouncedSave(newData); else saveToDB(newData);
+  }, [saveToDB, debouncedSave]);
+
+  const pullLever = useCallback((leverId: string, choice: string | null) => {
+    mutateNodes(nodes => {
+      const lever = nodes[leverId];
+      if (!lever || !isLever(lever) || (lever.leverChoice ?? null) === choice) return nodes;
+      return { ...nodes, [leverId]: { ...lever, leverChoice: choice } };
+    });
+  }, [mutateNodes]);
+
+  const addNode = useCallback((type: SkillNodeType, x: number, y: number, label: string = '', extra?: Partial<SkillNode>) => {
     if (type === 'goal') {
       const existingGoal = Object.values(data.nodes).find(node => node.type === 'goal');
       if (existingGoal) {
@@ -252,9 +337,12 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
       checked: false,
       lastCheckedDate: null,
       lastResetCount: null,
+      ...extra,
     };
 
-    const newData = { ...data, nodes: { ...data.nodes, [id]: newNode } };
+    const cur = dataRef.current;
+    const newData = { ...cur, nodes: { ...cur.nodes, [id]: newNode } };
+    dataRef.current = newData;
     setData(newData);
     saveToDB(newData);
     return id;
@@ -441,7 +529,7 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
   // Toggle node check (Reset Counter System)
   const toggleNodeCheck = useCallback((id: string) => {
     const node = data.nodes[id];
-    if (!node) return;
+    if (!node || isLever(node)) return;
 
     const currentResetCount = data.resetCount ?? 0;
     const isRoutine = node.type === 'routine';
@@ -633,6 +721,7 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
     try {
       const treeData = await db.getSkillTree() as unknown as SkillTreeData;
       latestData = {
+        ...treeData,
         nodes: treeData.nodes || {},
         edges: treeData.edges || {},
         textBoxes: treeData.textBoxes || {},
@@ -664,15 +753,44 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
       edgeCount: Object.keys(latestData.edges).length,
     };
 
-    const routineNodes = Object.values(latestData.nodes).filter(n => n.type === 'routine' && !isParked(n));
-    const habitNodes = Object.values(latestData.nodes).filter(n => n.type === 'habit');
-    const taskNodes = Object.values(latestData.nodes).filter(n => n.type === 'task' && !isParked(n));
+    // Lever parking is decided by the levers as they stand at the END of the round (before they clear).
+    const leverParked = computeLeverParked(latestData.nodes);
+    const routineNodes = Object.values(latestData.nodes).filter(n => n.type === 'routine' && !isParked(n) && !leverParked.has(n.id));
+    const habitNodes = Object.values(latestData.nodes).filter(n => n.type === 'habit' && !isLever(n));
+    const taskNodes = Object.values(latestData.nodes).filter(n => n.type === 'task' && !isParked(n) && !leverParked.has(n.id));
+    const leverNodes = Object.values(latestData.nodes).filter(n => isLever(n));
+    const leverParkedNodes = Object.values(latestData.nodes).filter(n =>
+      (n.type === 'routine' || n.type === 'task') && !isParked(n) && leverParked.has(n.id));
 
-    if (routineNodes.length === 0 && habitNodes.length === 0 && taskNodes.length === 0) {
+    if (routineNodes.length === 0 && habitNodes.length === 0 && taskNodes.length === 0 && leverNodes.length === 0) {
       return true;
     }
 
     const newNodes = { ...latestData.nodes };
+
+    // Factory: levers go back to unset for the new round.
+    leverNodes.forEach(node => {
+      newNodes[node.id] = { ...node, checked: false, leverChoice: null };
+    });
+
+    // Factory: machines parked by a lever skip damage AND decay. Their last-done marker moves forward
+    // one round so the skipped round never counts toward decay later. Done-anyway machines just clear.
+    leverParkedNodes.forEach(node => {
+      const doneThisRound = node.lastResetCount === currentResetCount;
+      if (node.type === 'routine') {
+        newNodes[node.id] = doneThisRound
+          ? { ...node, checked: false, resetsSinceLastCompletion: null }
+          : {
+              ...node,
+              checked: false,
+              lastResetCount: node.lastResetCount !== null && node.lastResetCount !== undefined
+                ? node.lastResetCount + 1
+                : node.lastResetCount,
+            };
+      } else if (!node.checked && node.lastResetCount !== null && node.lastResetCount !== undefined) {
+        newNodes[node.id] = { ...node, lastResetCount: node.lastResetCount + 1 };
+      }
+    });
     let healthPenalty = 0;
     const uncheckedRoutines: string[] = [];
     const uncheckedTasks: string[] = [];
@@ -803,6 +921,7 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
     });
 
     const newData: SkillTreeData = {
+      ...latestData,
       nodes: newNodes,
       edges: latestData.edges,
       textBoxes: latestData.textBoxes,
@@ -841,6 +960,9 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
       const totalUnchecked = totalUncheckedTasks + totalUncheckedRoutines;
 
       let message = `Reset #${nextResetCount} complete. ${routineNodes.length} routine${routineNodes.length !== 1 ? 's' : ''} and ${habitNodes.length} habit${habitNodes.length !== 1 ? 's' : ''} reset.`;
+      if (leverParkedNodes.length > 0) {
+        message += ` ${leverParkedNodes.length} parked by a lever (no damage).`;
+      }
 
       if (skipHealthDamage) {
         message += ' (Health damage skipped)';
@@ -970,6 +1092,11 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
         resetAllDecay,
         resetHistory: snapshots,
         restoreSnapshot,
+        leverParkedIds,
+        isNodeParked,
+        potentialDamage,
+        mutateNodes,
+        pullLever,
       }}
     >
       {children}

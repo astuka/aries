@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { isParked } from '@/lib/node-status';
+import { isLever } from '@/lib/node-status';
 import { useUser } from './use-user';
 import { useSkillTree } from './use-skill-tree';
 import { getDecayHealthPenalty } from './use-skill-tree';
@@ -7,7 +7,7 @@ import { getNeglectBonusMultiplier } from '@/lib/daily-bonuses';
 
 export function useHealthZero() {
   const { user, updateHealth } = useUser();
-  const { nodes, edges, resetCount, deleteNode } = useSkillTree();
+  const { nodes, resetCount, deleteNode, isNodeParked } = useSkillTree();
 
   const [showModal, setShowModal] = useState(false);
   const [hasTriggered, setHasTriggered] = useState(false);
@@ -32,7 +32,7 @@ export function useHealthZero() {
     const currentResetCount = resetCount ?? 0;
 
     const skillTreeNodes = Object.values(nodes).filter(
-      node => (node.type === 'task' || node.type === 'routine' || node.type === 'habit') && !isParked(node)
+      node => (node.type === 'task' || node.type === 'routine' || node.type === 'habit') && !isLever(node) && !isNodeParked(node)
     );
 
     const nodesWithSeverity = skillTreeNodes.map(node => {
@@ -85,7 +85,7 @@ export function useHealthZero() {
     return {
       all: nodesWithSeverity.map(({ severityScore, daysSince, ...rest }) => rest),
     };
-  }, [nodes, resetCount]);
+  }, [nodes, resetCount, isNodeParked]);
 
   const deleteNodeFromSkillTree = useCallback((nodeId: string) => {
     deleteNode(nodeId);
