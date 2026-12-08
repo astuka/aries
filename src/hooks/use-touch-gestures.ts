@@ -52,7 +52,7 @@ export function useTouchGestures(config: TouchGesturesConfig) {
     const pinchStateRef = useRef<PinchState | null>(null);
     const isPanningRef = useRef(false);
     const lastPanPosRef = useRef<{ x: number; y: number } | null>(null);
-    const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
+    const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const isLongPressActiveRef = useRef(false);
     const lastTapTimeRef = useRef(0);
     const lastTapPosRef = useRef<{ x: number; y: number } | null>(null);

@@ -842,7 +842,7 @@ export function SkillTreeCanvas() {
             }, 150);
             
             // Store timer to clear it if touch ends early
-            (touchNodeStartPosRef.current as typeof touchNodeStartPosRef.current & { timer?: NodeJS.Timeout }).timer = longPressTimer;
+            (touchNodeStartPosRef.current as typeof touchNodeStartPosRef.current & { timer?: ReturnType<typeof setTimeout> }).timer = longPressTimer;
         }
     }, [nodes, isEditMode, activeTool]);
 
@@ -889,7 +889,7 @@ export function SkillTreeCanvas() {
         
         // Clear timer if exists
         if (touchNodeStartPosRef.current) {
-            const timerRef = touchNodeStartPosRef.current as typeof touchNodeStartPosRef.current & { timer?: NodeJS.Timeout };
+            const timerRef = touchNodeStartPosRef.current as typeof touchNodeStartPosRef.current & { timer?: ReturnType<typeof setTimeout> };
             if (timerRef.timer) {
                 clearTimeout(timerRef.timer);
             }

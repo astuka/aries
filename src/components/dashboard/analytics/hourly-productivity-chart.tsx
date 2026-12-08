@@ -69,7 +69,7 @@ export function HourlyProductivityChart({ timeRange }: HourlyProductivityChartPr
               <Tooltip 
                 formatter={(value) => [`${value} tasks`, 'Average Tasks Completed']}
                 labelFormatter={(label) => {
-                  const hour = parseInt(label);
+                  const hour = parseInt(String(label));
                   if (hour === 0) return '12:00 AM';
                   if (hour < 12) return `${hour}:00 AM`;
                   if (hour === 12) return '12:00 PM';
