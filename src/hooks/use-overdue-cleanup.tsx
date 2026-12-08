@@ -23,9 +23,12 @@ export function useOverdueCleanup() {
     });
 
     if (overdueTasks.length > 0) {
-      const todayISO = new Date().toISOString();
       overdueTasks.forEach(todo => {
-        updateTodo(todo.id, { dueDate: todayISO });
+        // Move to today, keeping the task's own time of day (if it has one).
+        const due = new Date(todo.dueDate!);
+        const moved = new Date();
+        moved.setHours(due.getHours(), due.getMinutes(), 0, 0);
+        updateTodo(todo.id, { dueDate: moved.toISOString() });
       });
 
       toast({

@@ -203,7 +203,7 @@ function edgeBetween(tree: Tree, a: string, b: string) {
 function todoOut(row: Record<string, unknown>) {
   return {
     id: row.id, title: row.title, completed: Boolean(row.completed),
-    ...(row.due_date ? { due_date: row.due_date } : {}),
+    ...(row.due_date ? { due: isoToLocal(String(row.due_date)) } : {}),
     ...(row.priority ? { priority: row.priority } : {}),
     ...(row.difficulty ? { difficulty: row.difficulty } : {}),
     ...(row.context ? { context: row.context } : {}),
@@ -214,11 +214,63 @@ function todoOut(row: Record<string, unknown>) {
   };
 }
 
+// Dates/times are read and shown in the user's zone (the app stores local wall time as a UTC ISO string).
+const TZ = Deno.env.get('ARIES_TZ') || 'America/Los_Angeles';
+
+/** Offset of TZ from UTC (minutes) at the given instant. */
+function tzOffsetMinutes(at: Date): number {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(at).map((p) => [p.type, p.value]));
+  const asUtc = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return Math.round((asUtc - at.getTime()) / 60000);
+}
+
+/** 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM' (wall time in TZ) -> UTC ISO string. Date-only = local midnight (no time). */
+function localToIso(v: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(v.trim());
+  if (!m) throw new ToolError('"due_date" must be YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time, ' + TZ + ')');
+  const [y, mo, d, h, mi] = [+m[1], +m[2], +m[3], +(m[4] ?? 0), +(m[5] ?? 0)];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) throw new ToolError('"due_date" is not a real date/time');
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const off = tzOffsetMinutes(new Date(guess - tzOffsetMinutes(new Date(guess)) * 60000));
+  return new Date(guess - off * 60000).toISOString();
+}
+
+/** UTC ISO -> 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' in TZ (time only when it is not midnight). */
+function isoToLocal(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return iso;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso; // legacy date-only rows
+  const local = new Date(at.getTime() + tzOffsetMinutes(at) * 60000).toISOString();
+  const day = local.slice(0, 10), time = local.slice(11, 16);
+  return time === '00:00' ? day : `${day} ${time}`;
+}
+
 function dueDate(args: Record<string, unknown>) {
   const v = str(args, 'due_date');
   if (v === undefined) return undefined;
-  if (!/^\d{4}-\d{2}-\d{2}/.test(v) || Number.isNaN(Date.parse(v))) throw new ToolError('"due_date" must be YYYY-MM-DD');
-  return v.slice(0, 10);
+  return localToIso(v);
+}
+
+// Keep in sync with src/lib/recurrence.ts.
+const RECURRENCE_HELP = "none | daily | weekly | monthly | yearly | monthly-nth:<n>:<dow> (n 1-4 or -1 = last; dow 0 Sun .. 6 Sat; e.g. monthly-nth:1:6 = every first Saturday)";
+function recurrence(args: Record<string, unknown>) {
+  const v = str(args, 'recurrence');
+  if (v === undefined) return undefined;
+  if (!/^(none|daily|weekly|monthly|yearly|monthly-nth:(-1|[1-4]):[0-6])$/.test(v)) throw new ToolError('"recurrence" must be ' + RECURRENCE_HELP);
+  return v;
+}
+
+/** Resolve a context name (case-insensitive) to the stored name, creating it like the app does. 'Delay' is the app's own. */
+async function ensureContext(ctx: Ctx, name: string): Promise<{ context: string; context_id: string }> {
+  if (name.toLowerCase() === 'delay') throw new ToolError('"Delay" is managed by the app.');
+  const rows = check(await ctx.db.from('contexts').select('id,name').eq('user_id', ctx.userId)) as { id: string; name: string }[];
+  const hit = rows.find((r) => r.name.toLowerCase() === name.toLowerCase());
+  if (hit) return { context: hit.name, context_id: hit.id };
+  const id = crypto.randomUUID();
+  check(await ctx.db.from('contexts').insert({ id, user_id: ctx.userId, name }));
+  return { context: name, context_id: id };
 }
 
 const S = {
@@ -456,12 +508,13 @@ export const TOOLS: Tool[] = [
     inputSchema: obj({
       title: S.str('What to do'),
       description: S.str('Longer notes'),
-      due_date: S.str('YYYY-MM-DD'),
+      due_date: S.str('YYYY-MM-DD, or YYYY-MM-DDTHH:MM for a time of day (local time, ' + TZ + ')'),
+      context: S.str('Where/when it can be done, e.g. "Home" (created if new; shown as a group in Today)'),
       priority: S.enum(['low', 'medium', 'high'], 'Priority'),
       difficulty: S.enum(['easy', 'medium', 'hard'], 'Difficulty (sets the gold reward)'),
       url: S.str('Optional link'),
       urgent: S.bool('Urgent: skips cleanup and gets defaults'),
-      recurrence: S.enum(['none', 'daily', 'weekly', 'monthly'], 'Repeat'),
+      recurrence: S.str('Repeat: ' + RECURRENCE_HELP),
     }, ['title']),
     annotations: WRITE,
     async run(ctx, args) {
@@ -474,9 +527,10 @@ export const TOOLS: Tool[] = [
         difficulty: oneOf(args, 'difficulty', ['easy', 'medium', 'hard'] as const) ?? null,
         url: url(args) ?? null,
         urgent: args.urgent === true ? 1 : 0,
-        recurrence: oneOf(args, 'recurrence', ['none', 'daily', 'weekly', 'monthly'] as const) ?? 'none',
+        recurrence: recurrence(args) ?? 'none',
         completed: 0,
         created_at: new Date().toISOString(),
+        ...(str(args, 'context') ? await ensureContext(ctx, str(args, 'context', { max: 60 })!) : {}),
       };
       check(await ctx.db.from('todos').insert(row));
       return todoOut(row);
@@ -485,16 +539,17 @@ export const TOOLS: Tool[] = [
   {
     name: 'update_todo',
     title: 'Edit a todo',
-    description: 'Change a todo\'s title, notes, due date, priority, difficulty, URL or recurrence. Completing todos is left to the user in the app (it pays out gold).',
+    description: 'Change a todo\'s title, notes, due date/time, context, priority, difficulty, URL or recurrence. Completing todos is left to the user in the app (it pays out gold).',
     inputSchema: obj({
       todo_id: S.str('Todo id'),
       title: S.str('New title'),
       description: S.str('New notes'),
-      due_date: S.str('YYYY-MM-DD; empty string clears it'),
+      due_date: S.str('YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time); empty string clears it'),
+      context: S.str('Context name; empty string clears it'),
       priority: S.enum(['low', 'medium', 'high'], 'Priority'),
       difficulty: S.enum(['easy', 'medium', 'hard'], 'Difficulty'),
       url: S.str('New URL'),
-      recurrence: S.enum(['none', 'daily', 'weekly', 'monthly'], 'Repeat'),
+      recurrence: S.str('Repeat: ' + RECURRENCE_HELP),
     }, ['todo_id']),
     annotations: WRITE,
     async run(ctx, args) {
@@ -506,7 +561,9 @@ export const TOOLS: Tool[] = [
       const pr = oneOf(args, 'priority', ['low', 'medium', 'high'] as const); if (pr) patch.priority = pr;
       const df = oneOf(args, 'difficulty', ['easy', 'medium', 'hard'] as const); if (df) patch.difficulty = df;
       const u = url(args); if (u) patch.url = u;
-      const rc = oneOf(args, 'recurrence', ['none', 'daily', 'weekly', 'monthly'] as const); if (rc) patch.recurrence = rc;
+      const rc = recurrence(args); if (rc) patch.recurrence = rc;
+      if (args.context === '') { patch.context = null; patch.context_id = null; }
+      else if (str(args, 'context')) Object.assign(patch, await ensureContext(ctx, str(args, 'context', { max: 60 })!));
       if (!Object.keys(patch).length) throw new ToolError('Nothing to change.');
       const rows = check(await ctx.db.from('todos').update(patch).eq('user_id', ctx.userId).eq('id', id).select('*')) as Record<string, unknown>[];
       if (!rows.length) throw new ToolError(`No todo with id ${id}`);

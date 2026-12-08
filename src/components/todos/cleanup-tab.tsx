@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
 import { useTodos } from '@/hooks/use-todos';
 import type { Todo, Context } from '@/lib/types';
+import { hasDueTime, nthRecurrenceFor, recurrenceLabel, withTime } from '@/lib/recurrence';
 import { useUser } from '@/hooks/use-user';
 import { useActivityLog } from '@/hooks/use-activity-log';
 
@@ -37,6 +38,7 @@ function CleanupItem({ todo }: { todo: Todo }) {
   const [contextName, setContextName] = useState(todo.context || '');
   const [dueDate, setDueDate] = useState<Date | undefined>(todo.dueDate ? new Date(todo.dueDate) : undefined);
   const [recurrence, setRecurrence] = useState(todo.recurrence || 'none');
+  const [dueTime, setDueTime] = useState(todo.dueDate && hasDueTime(todo.dueDate) ? format(new Date(todo.dueDate), 'HH:mm') : '');
   const [url, setUrl] = useState(todo.url || '');
   const [description, setDescription] = useState(todo.description || '');
   const [showOptionalFields, setShowOptionalFields] = useState(false);
@@ -78,7 +80,7 @@ function CleanupItem({ todo }: { todo: Todo }) {
         difficulty: difficulty as Todo['difficulty'],
         priority: priority as Todo['priority'],
         context: contextName || null,
-        dueDate: dueDate.toISOString(),
+        dueDate: withTime(dueDate, dueTime).toISOString(),
         recurrence: recurrence as Todo['recurrence'],
         url: url || null,
         description: description || null,
@@ -171,6 +173,13 @@ function CleanupItem({ todo }: { todo: Todo }) {
           }}
           className="w-full"
         />
+        <Input
+            type="time"
+            aria-label="Due time (optional)"
+            value={dueTime}
+            onChange={(e) => setDueTime(e.target.value)}
+            className="w-full"
+        />
       </div>
 
       {/* Optional fields toggle */}
@@ -218,13 +227,16 @@ function CleanupItem({ todo }: { todo: Todo }) {
             </div>
             <div className="space-y-2">
               <Label className="text-sm font-medium">Recurrence (Optional)</Label>
-              <Select onValueChange={(value) => setRecurrence(value as Todo['recurrence'] || 'none')} value={recurrence}>
+              <Select onValueChange={(value) => setRecurrence(value || 'none')} value={recurrence}>
                 <SelectTrigger><SelectValue placeholder="Recurrence" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="none">None</SelectItem>
                   <SelectItem value="daily">Daily</SelectItem>
                   <SelectItem value="weekly">Weekly</SelectItem>
                   <SelectItem value="monthly">Monthly</SelectItem>
+                  {dueDate && <SelectItem value={nthRecurrenceFor(dueDate)}>{recurrenceLabel(nthRecurrenceFor(dueDate))}</SelectItem>}
+                  {recurrence.startsWith('monthly-nth') && (!dueDate || recurrence !== nthRecurrenceFor(dueDate)) && <SelectItem value={recurrence}>{recurrenceLabel(recurrence)}</SelectItem>}
+                  <SelectItem value="yearly">Yearly</SelectItem>
                 </SelectContent>
               </Select>
             </div>

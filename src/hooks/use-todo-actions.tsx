@@ -3,7 +3,8 @@ import { useUser } from './use-user';
 import { useToast } from './use-toast';
 import { useActivityLog } from './use-activity-log';
 import { REWARD_CONFIG, REFUND_CONFIG } from '@/lib/constants';
-import { addDays, addWeeks, addMonths, format } from 'date-fns';
+import { addDays, format } from 'date-fns';
+import { nextDueDate as nextDue } from '@/lib/recurrence';
 import { calculateTodoStreak, calculateStreakGoldBonus, calculateStreakHealthPenalty, calculatePuntBreakBonus } from '@/lib/streak-utils';
 import type { Todo } from '@/lib/types';
 
@@ -92,20 +93,7 @@ export function useTodoActions() {
 
             if (todo.recurrence && todo.recurrence !== 'none') {
                 const currentDate = new Date(todo.dueDate!);
-                let nextDueDate: Date;
-                switch (todo.recurrence) {
-                    case 'daily':
-                        nextDueDate = addDays(currentDate, 1);
-                        break;
-                    case 'weekly':
-                        nextDueDate = addWeeks(currentDate, 1);
-                        break;
-                    case 'monthly':
-                        nextDueDate = addMonths(currentDate, 1);
-                        break;
-                    default:
-                        nextDueDate = currentDate;
-                }
+                const nextDueDate = nextDue(currentDate, todo.recurrence);
                 updateTodo(todo.id, {
                     dueDate: nextDueDate.toISOString(),
                     ...contextUpdate
@@ -331,20 +319,7 @@ export function useTodoActions() {
 
             if (todo.recurrence && todo.recurrence !== 'none') {
                 const currentDate = new Date(todo.dueDate!);
-                let nextDueDate: Date;
-                switch (todo.recurrence) {
-                    case 'daily':
-                        nextDueDate = addDays(currentDate, 1);
-                        break;
-                    case 'weekly':
-                        nextDueDate = addWeeks(currentDate, 1);
-                        break;
-                    case 'monthly':
-                        nextDueDate = addMonths(currentDate, 1);
-                        break;
-                    default:
-                        nextDueDate = currentDate;
-                }
+                const nextDueDate = nextDue(currentDate, todo.recurrence);
                 updateTodo(todo.id, {
                     dueDate: nextDueDate.toISOString(),
                     atomicCompleted: false,

@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { Edit3, Edit } from "lucide-react";
 import type { Todo } from "@/lib/types";
+import { hasDueTime, nthRecurrenceFor, recurrenceLabel, withTime } from '@/lib/recurrence';
 
 interface EditTodoModalProps {
     todo: Todo;
@@ -29,6 +30,7 @@ export function EditTodoModal({ todo, onSave, variant = "icon", iconVariant = "e
     const [contextName, setContextName] = useState(todo.context || '');
     const [dueDate, setDueDate] = useState<Date | undefined>(todo.dueDate ? new Date(todo.dueDate) : undefined);
     const [recurrence, setRecurrence] = useState(todo.recurrence || 'none');
+    const [dueTime, setDueTime] = useState(todo.dueDate && hasDueTime(todo.dueDate) ? format(new Date(todo.dueDate), 'HH:mm') : '');
     const [url, setUrl] = useState(todo.url || '');
     const [description, setDescription] = useState(todo.description || '');
     const { contexts, addContext } = useUser();
@@ -53,7 +55,7 @@ export function EditTodoModal({ todo, onSave, variant = "icon", iconVariant = "e
                 difficulty: difficulty as Todo['difficulty'],
                 priority: priority as Todo['priority'],
                 context: contextName && contextName.trim() ? contextName : null,
-                dueDate: dueDate.toISOString(),
+                dueDate: withTime(dueDate, dueTime).toISOString(),
                 recurrence: recurrence as Todo['recurrence'],
                 url: url || null,
                 description: description || null,
@@ -177,11 +179,18 @@ export function EditTodoModal({ todo, onSave, variant = "icon", iconVariant = "e
                             }}
                             className="w-full"
                         />
+                        <Input
+                            type="time"
+                            aria-label="Due time (optional)"
+                            value={dueTime}
+                            onChange={(e) => setDueTime(e.target.value)}
+                            className="w-full"
+                        />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                         <div className="grid gap-2">
                             <Label htmlFor="recurrence">Recurrence</Label>
-                            <Select onValueChange={(value) => setRecurrence(value as Todo['recurrence'] || 'none')} value={recurrence}>
+                            <Select onValueChange={(value) => setRecurrence(value || 'none')} value={recurrence}>
                                 <SelectTrigger>
                                     <SelectValue placeholder="Recurrence" />
                                 </SelectTrigger>
@@ -190,6 +199,9 @@ export function EditTodoModal({ todo, onSave, variant = "icon", iconVariant = "e
                                     <SelectItem value="daily">Daily</SelectItem>
                                     <SelectItem value="weekly">Weekly</SelectItem>
                                     <SelectItem value="monthly">Monthly</SelectItem>
+                                    {dueDate && <SelectItem value={nthRecurrenceFor(dueDate)}>{recurrenceLabel(nthRecurrenceFor(dueDate))}</SelectItem>}
+                                    {recurrence.startsWith('monthly-nth') && (!dueDate || recurrence !== nthRecurrenceFor(dueDate)) && <SelectItem value={recurrence}>{recurrenceLabel(recurrence)}</SelectItem>}
+                                    <SelectItem value="yearly">Yearly</SelectItem>
                                 </SelectContent>
                             </Select>
                         </div>

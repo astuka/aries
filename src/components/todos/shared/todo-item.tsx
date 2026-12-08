@@ -21,6 +21,7 @@ import {
 import { format } from 'date-fns';
 import { calculateTodoStreak, getStreakDisplayText, getStreakColorClass } from '@/lib/streak-utils';
 import type { Todo } from '@/lib/types';
+import { hasDueTime, recurrenceLabel } from '@/lib/recurrence';
 import { EditTodoModal } from './edit-todo-modal';
 import { useTodos } from '@/hooks/use-todos';
 
@@ -104,14 +105,16 @@ export function TodoItem({
                             <div className="flex items-center gap-1">
                                 <Calendar className="h-4 w-4" />
                                 <span className={dateLabel ? "text-primary font-semibold" : ""}>
-                                    {dateLabel || format(new Date(todo.dueDate), 'MMM d, yyyy')}
+                                    {dateLabel
+                                        ? (hasDueTime(todo.dueDate) ? `${dateLabel} ${format(new Date(todo.dueDate), 'h:mm a')}` : dateLabel)
+                                        : format(new Date(todo.dueDate), hasDueTime(todo.dueDate) ? 'MMM d, yyyy h:mm a' : 'MMM d, yyyy')}
                                 </span>
                             </div>
                         )}
                         {todo.recurrence && todo.recurrence !== 'none' && (
                             <div className="flex items-center gap-1">
                                 <Repeat className="h-4 w-4" />
-                                <span>{todo.recurrence.charAt(0).toUpperCase() + todo.recurrence.slice(1)}</span>
+                                <span>{recurrenceLabel(todo.recurrence)}</span>
                                 {(() => {
                                     const streak = calculateTodoStreak(todo, activityLogs);
                                     const streakText = getStreakDisplayText(streak);

@@ -12,7 +12,7 @@ export type Todo = {
   completed: boolean;
   atomicCompleted?: boolean; // Atomic completion - keeps streak but no rewards
   dueDate?: string | null; // ISO date string
-  recurrence?: 'none' | 'daily' | 'weekly' | 'monthly' | null;
+  recurrence?: string | null; // see lib/recurrence.ts ('none' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'monthly-nth:<n>:<dow>')
   url?: string | null; // Optional URL for the todo
   description?: string | null; // Optional long-text description for additional context
   createdAt?: string | null; // ISO date string for creation timestamp
