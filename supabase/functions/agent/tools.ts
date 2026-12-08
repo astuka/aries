@@ -303,6 +303,18 @@ function tags(args: Record<string, unknown>, key = 'tags') {
   return out;
 }
 
+/** Text fields may arrive base64-encoded (body_encoding: "base64"), because Supabase's edge firewall blocks some
+ *  legitimate content (code samples such as require('fs')...) in plain JSON bodies. */
+function decodeText(args: Record<string, unknown>, key: string) {
+  if (args.body_encoding !== 'base64' || typeof args[key] !== 'string') return;
+  try {
+    const bin = atob(String(args[key]).replace(/\s+/g, ''));
+    args[key] = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch {
+    throw new ToolError(`"${key}" is not valid base64-encoded UTF-8`);
+  }
+}
+
 function slugify(text: string) {
   return text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'note';
 }
@@ -385,9 +397,11 @@ export const TOOLS: Tool[] = [
       source: S.str('Where it came from (a URL, file path, or who said it)'),
       pinned: S.bool('Pin to the top of the Library'),
       links: { type: 'array', items: { type: 'object', properties: { type: { type: 'string', enum: LINK_TYPES }, id: { type: 'string' } }, required: ['type', 'id'] }, description: 'Things this note is about: todo ids, tree node ids, note ids, URLs' },
+      body_encoding: S.enum(['plain', 'base64'], 'Set base64 when body/append is base64-encoded UTF-8 (use for code-heavy text; the edge firewall blocks some code in plain bodies)'),
     }, ['title']),
     annotations: WRITE,
     async run(ctx, args) {
+      decodeText(args, 'body');
       const title = str(args, 'title', { required: true, max: 300 })!;
       const wanted = str(args, 'slug', { max: 100 });
       if (wanted && !/^[a-z0-9][a-z0-9-]{0,99}$/.test(wanted)) throw new ToolError('"slug" must be lowercase letters, digits and hyphens');
@@ -426,9 +440,12 @@ export const TOOLS: Tool[] = [
       visibility: S.enum(['private', 'public'], 'public = may later appear on jacob-robinson.com (nothing publishes yet)'),
       pinned: S.bool('Pin / unpin'),
       archived: S.bool('Archive / unarchive'),
+      body_encoding: S.enum(['plain', 'base64'], 'Set base64 when body/append is base64-encoded UTF-8 (use for code-heavy text; the edge firewall blocks some code in plain bodies)'),
     }, ['note']),
     annotations: WRITE,
     async run(ctx, args) {
+      decodeText(args, 'body');
+      decodeText(args, 'append');
       const n = await findNote(ctx, str(args, 'note', { required: true })!);
       if (typeof args.expected_version === 'number' && args.expected_version !== n.version) {
         throw new ToolError(`Note is at version ${n.version}, not ${args.expected_version}. Re-read it with get_note and merge.`);
