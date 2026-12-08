@@ -1,0 +1,181 @@
+/* Schedule view: WoW-calendar inspired frame, parchment tiles, brass trim. All art is CSS/inline SVG
+   (no third-party assets). Colours come from the shared tokens; --view-accent is schedule royal blue. */
+
+.sched-root { --tile: 40 38% 86%; --tile-dim: 34 16% 70%; --wood: 24 22% 11%; --wood-2: 26 24% 15%; }
+
+/* ── toolbar ─────────────────────────────────────────── */
+.sched-crumb { padding: 2px 6px; border-radius: 6px; color: hsl(var(--muted-foreground)); transition: color .15s, background .15s; }
+.sched-crumb:hover { color: hsl(var(--foreground)); background: hsl(var(--brass) / .08); }
+.sched-crumb.is-current { color: hsl(var(--foreground)); }
+.sched-tool, .sched-zoom { border: 1px solid hsl(var(--brass) / .45); border-radius: 8px; background: linear-gradient(hsl(var(--wood-2)), hsl(var(--wood))); box-shadow: var(--shadow-lift); }
+.sched-tool { padding: 4px 12px; font-size: 14px; color: hsl(var(--brass)); transition: transform .12s, box-shadow .12s; }
+.sched-tool:hover { transform: translateY(-1px); box-shadow: var(--shadow-drop); }
+.sched-tool:active { transform: translateY(1px); }
+.sched-zoom { padding: 2px; }
+.sched-zoom-btn { position: relative; padding: 3px 12px; font-size: 14px; color: hsl(var(--muted-foreground)); border-radius: 6px; }
+.sched-zoom-btn.is-on { color: hsl(var(--paper)); }
+.sched-zoom-pill { position: absolute; inset: 0; border-radius: 6px; background: linear-gradient(hsl(var(--view-accent) / .95), hsl(var(--view-accent) / .7)); box-shadow: 0 0 0 1px hsl(var(--brass) / .6) inset, 0 2px 8px -2px hsl(var(--view-accent) / .7); }
+.sched-zoom-step { padding: 4px 6px; color: hsl(var(--brass)); border-radius: 6px; }
+.sched-zoom-step:disabled { opacity: .3; }
+.sched-root kbd { font-family: inherit; font-size: 10px; padding: 0 4px; margin-right: 2px; border: 1px solid hsl(var(--border)); border-bottom-width: 2px; border-radius: 4px; }
+
+/* ── the ornate frame ───────────────────────────────── */
+.sched-frame {
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 50% 0%, hsl(var(--view-accent) / .16), transparent 55%),
+    repeating-linear-gradient(92deg, hsl(0 0% 100% / .012) 0 2px, transparent 2px 7px),
+    linear-gradient(hsl(var(--wood-2)), hsl(var(--wood)));
+  border: 2px solid hsl(var(--brass) / .75);
+  box-shadow:
+    0 0 0 1px hsl(var(--brass-dark)) inset, 0 0 0 5px hsl(var(--wood)) inset, 0 0 0 6px hsl(var(--brass) / .35) inset,
+    0 24px 50px -24px hsl(0 0% 0% / .9), 0 0 0 1px hsl(0 0% 0% / .6);
+}
+.sched-corner {
+  position: absolute; width: 38px; height: 38px; pointer-events: none; z-index: 3;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cg fill='none' stroke='%23d4ad5c' stroke-width='2'%3E%3Cpath d='M3 37V12Q3 3 12 3h25'/%3E%3Cpath d='M9 37V16q0-7 7-7h21' stroke-width='1' opacity='.7'/%3E%3C/g%3E%3Cpath d='M3 3l8 0 0 3-5 0 0 5-3 0z' fill='%23d4ad5c'/%3E%3Ccircle cx='15' cy='15' r='3.2' fill='%23d4ad5c'/%3E%3Ccircle cx='15' cy='15' r='1.4' fill='%235676b8'/%3E%3C/svg%3E") no-repeat center / contain;
+  filter: drop-shadow(0 1px 1px hsl(0 0% 0% / .8));
+}
+.sched-corner.tl { left: -3px; top: -3px; }
+.sched-corner.tr { right: -3px; top: -3px; transform: scaleX(-1); }
+.sched-corner.bl { left: -3px; bottom: -3px; transform: scaleY(-1); }
+.sched-corner.br { right: -3px; bottom: -3px; transform: scale(-1, -1); }
+
+.sched-banner {
+  position: relative; min-width: 300px; padding: 5px 44px 6px; text-align: center; font-size: 22px; letter-spacing: .04em;
+  color: hsl(var(--paper)); text-shadow: 0 1px 0 hsl(0 0% 0% / .6);
+  background: linear-gradient(hsl(var(--view-accent) / .85), hsl(214 45% 30%));
+  clip-path: polygon(0 0, 100% 0, calc(100% - 16px) 50%, 100% 100%, 0 100%, 16px 50%);
+  filter: drop-shadow(0 0 0 hsl(var(--brass)));
+  box-shadow: 0 0 0 1px hsl(var(--brass)) inset;
+  overflow: hidden;
+}
+.sched-banner::before, .sched-banner::after { content: ''; position: absolute; left: 0; right: 0; height: 1px; background: hsl(var(--brass) / .9); }
+.sched-banner::before { top: 2px; } .sched-banner::after { bottom: 2px; }
+.sched-flip {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; color: hsl(var(--brass));
+  background: radial-gradient(circle at 35% 30%, hsl(var(--wood-2)), hsl(var(--wood)));
+  border: 1.5px solid hsl(var(--brass) / .7); box-shadow: var(--shadow-lift); transition: transform .12s, box-shadow .12s;
+}
+.sched-flip:hover { transform: scale(1.08); box-shadow: 0 0 14px hsl(var(--view-accent) / .55); }
+.sched-flip:active { transform: scale(.95); }
+
+/* ── month tiles ────────────────────────────────────── */
+.sched-week-rune {
+  display: grid; place-items: center; border-radius: 6px; font-size: 12px; color: hsl(var(--brass) / .7);
+  border: 1px solid hsl(var(--brass) / .2); background: hsl(var(--wood)); writing-mode: vertical-rl; transition: all .15s;
+}
+.sched-week-rune:hover { color: hsl(var(--paper)); background: hsl(var(--view-accent) / .5); border-color: hsl(var(--view-accent)); }
+.sched-tile {
+  border-radius: 6px; color: hsl(var(--paper-ink));
+  background:
+    radial-gradient(ellipse at 30% 20%, hsl(45 50% 94% / .7), transparent 60%),
+    radial-gradient(ellipse at 80% 100%, hsl(30 30% 60% / .25), transparent 60%),
+    hsl(var(--tile));
+  box-shadow: 0 0 0 1px hsl(var(--paper-edge)) inset, 0 2px 0 hsl(30 30% 30% / .5), 0 3px 6px -2px hsl(0 0% 0% / .6);
+  transition: box-shadow .16s, background .16s, transform .16s;
+}
+.sched-tile-out { background: hsl(var(--tile-dim)); color: hsl(var(--paper-ink) / .6); filter: saturate(.6); }
+.sched-tile-out .sched-token { opacity: .8; }
+.sched-tile-today { box-shadow: 0 0 0 2px hsl(var(--view-accent)) inset, 0 0 0 1px hsl(var(--brass) / .5), 0 0 18px -2px hsl(var(--view-accent) / .7); }
+.sched-tile-focus:not(.sched-tile-today) { box-shadow: 0 0 0 1.5px hsl(var(--brass-dark)) inset, 0 0 0 1px hsl(var(--brass) / .7), 0 3px 6px -2px hsl(0 0% 0% / .6); }
+.sched-tile-armed { background-color: hsl(42 40% 88%); }
+.sched-tile-hot {
+  background: radial-gradient(ellipse at 50% 40%, hsl(var(--view-accent) / .28), hsl(var(--view-accent) / .1)), hsl(var(--tile)) !important;
+  box-shadow: 0 0 0 2px hsl(var(--view-accent)) inset, 0 0 22px 2px hsl(var(--view-accent) / .75) !important;
+}
+.sched-daynum { min-width: 22px; padding: 0 4px; border-radius: 5px; font-size: 15px; line-height: 20px; text-align: left; color: hsl(var(--paper-ink) / .85); }
+.sched-daynum:hover { background: hsl(var(--view-accent) / .18); color: hsl(var(--paper-ink)); }
+.sched-tile-today .sched-daynum { color: hsl(var(--paper)); background: hsl(var(--view-accent)); }
+.sched-today-flag { font-size: 10.5px; letter-spacing: .08em; color: hsl(214 50% 36%); }
+.sched-more { padding: 0 4px; color: hsl(214 45% 35%); }
+.sched-more:hover { text-decoration: underline; }
+
+/* ── tokens ─────────────────────────────────────────── */
+.sched-token-wrap { user-select: none; -webkit-user-select: none; }
+.sched-token {
+  color: hsl(var(--paper-ink));
+  background: linear-gradient(hsl(44 45% 95%), hsl(40 36% 89%));
+  border: 1px solid hsl(var(--tint) / .55);
+  box-shadow: 0 1px 0 hsl(0 0% 100% / .6) inset, 0 1px 2px hsl(30 30% 20% / .35);
+  transition: box-shadow .15s, transform .15s;
+}
+.sched-token-wrap:hover .sched-token { box-shadow: 0 1px 0 hsl(0 0% 100% / .6) inset, 0 4px 10px -3px hsl(30 30% 10% / .6); border-color: hsl(var(--tint)); }
+.sched-emblem {
+  color: hsl(45 60% 92%);
+  background: radial-gradient(circle at 35% 30%, hsl(var(--tint) / 1), hsl(var(--tint) / .75) 60%, hsl(0 0% 0% / .55));
+  box-shadow: 0 0 0 1.5px hsl(var(--brass)), 0 1px 2px hsl(0 0% 0% / .5);
+}
+.sched-token[class*='items-start'] { border-left: 3px solid hsl(var(--tint)); background: linear-gradient(hsl(var(--tint) / .14), hsl(var(--tint) / .07)), linear-gradient(hsl(44 45% 95%), hsl(40 36% 89%)); }
+.sched-token-ghost { background: hsl(44 40% 92% / .35); border-style: dashed; opacity: .62; box-shadow: none; }
+.sched-token-ghost .sched-emblem { filter: grayscale(.5); opacity: .8; }
+.sched-token-overdue { border-color: hsl(4 60% 45% / .7); box-shadow: 3px 0 0 hsl(4 60% 45%) inset, 0 1px 2px hsl(30 30% 20% / .35); }
+.sched-token-lifted {
+  border-color: hsl(var(--brass));
+  box-shadow: 0 0 0 1px hsl(var(--brass) / .7), 0 0 18px -4px hsl(var(--view-accent) / .8), 0 28px 40px -12px hsl(0 0% 0% / .85), 0 10px 14px -6px hsl(0 0% 0% / .5);
+}
+.sched-dest {
+  position: absolute; bottom: calc(100% + 6px); left: 8px; white-space: nowrap; padding: 2px 9px; border-radius: 6px;
+  font-size: 13px; letter-spacing: .03em; color: hsl(var(--paper)); background: hsl(var(--view-accent));
+  border: 1px solid hsl(var(--brass)); box-shadow: 0 6px 14px -6px hsl(0 0% 0% / .8);
+}
+.sched-dest.is-bad { background: hsl(4 55% 42%); }
+.sched-token-hole { opacity: .28; filter: grayscale(.8); }
+.sched-token-hole .sched-token { border-style: dashed; box-shadow: none; }
+
+/* ── week/day timeline ─────────────────────────────── */
+.sched-dayhead { padding: 4px 0 6px; border-radius: 6px; color: hsl(var(--paper) / .85); transition: background .15s; }
+.sched-dayhead:not(:disabled):hover { background: hsl(var(--view-accent) / .2); }
+.sched-dayhead-today { color: hsl(var(--view-accent)); text-shadow: 0 0 12px hsl(var(--view-accent) / .6); }
+.sched-dayhead-focus { box-shadow: 0 -2px 0 hsl(var(--brass)) inset; }
+.sched-strip, .sched-tray { border-radius: 6px; background: hsl(var(--tile) / .9); box-shadow: 0 0 0 1px hsl(var(--paper-edge)) inset; transition: box-shadow .16s, background .16s; color: hsl(var(--paper-ink)); }
+.sched-tray { background: radial-gradient(ellipse at 30% 0%, hsl(45 50% 94% / .7), transparent 70%), hsl(var(--tile)); box-shadow: 0 0 0 1px hsl(var(--paper-edge)) inset, 0 3px 8px -3px hsl(0 0% 0% / .6); }
+.sched-hours { border-radius: 8px; box-shadow: 0 0 0 1px hsl(var(--brass) / .25); }
+.sched-col {
+  background-color: hsl(var(--tile));
+  background-image: linear-gradient(to bottom, hsl(30 25% 50% / .32) 1px, transparent 1px), linear-gradient(to bottom, transparent 50%, hsl(30 25% 50% / .1) 50%, hsl(30 25% 50% / .1) calc(50% + 1px), transparent calc(50% + 1px));
+  border-radius: 3px; transition: box-shadow .16s;
+}
+.sched-col-today { background-color: hsl(44 46% 90%); box-shadow: 0 0 0 2px hsl(var(--view-accent) / .8) inset; }
+.sched-col-hot { box-shadow: 0 0 0 2px hsl(var(--view-accent)) inset, 0 0 16px hsl(var(--view-accent) / .5); }
+.sched-slot { border-radius: 6px; border: 2px dashed hsl(var(--view-accent)); background: hsl(var(--view-accent) / .2); box-shadow: 0 0 16px hsl(var(--view-accent) / .55); }
+.sched-slot-label { position: absolute; top: -10px; left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; color: hsl(var(--paper)); background: hsl(var(--view-accent)); }
+.sched-now { height: 2px; background: hsl(var(--view-accent)); box-shadow: 0 0 8px hsl(var(--view-accent)); }
+.sched-now::before { content: ''; position: absolute; left: -5px; top: -4px; width: 10px; height: 10px; border-radius: 99px; background: hsl(var(--view-accent)); box-shadow: 0 0 0 2px hsl(var(--brass)); }
+
+/* ── side rail ──────────────────────────────────────── */
+.sched-scroll {
+  color: hsl(var(--paper-ink)); border-radius: 4px;
+  background: linear-gradient(hsl(30 30% 62%), hsl(var(--tile)) 12px, hsl(var(--tile)) calc(100% - 12px), hsl(30 30% 62%));
+  box-shadow: 0 -4px 0 -1px hsl(28 30% 30%), 0 4px 0 -1px hsl(28 30% 30%), 0 10px 20px -10px hsl(0 0% 0% / .8);
+}
+.sched-drawer {
+  color: hsl(var(--paper-ink)); border-radius: 10px;
+  background: radial-gradient(ellipse at 50% 0%, hsl(45 50% 94% / .6), transparent 70%), hsl(var(--tile));
+  border: 1.5px solid hsl(var(--brass) / .6);
+  box-shadow: 0 0 0 4px hsl(var(--wood)) , 0 0 0 5px hsl(var(--brass) / .3), 0 14px 26px -14px hsl(0 0% 0% / .9);
+  transition: box-shadow .16s;
+}
+.sched-drawer-armed { box-shadow: 0 0 0 4px hsl(var(--wood)), 0 0 0 5px hsl(var(--view-accent) / .5), 0 14px 26px -14px hsl(0 0% 0% / .9); }
+.sched-drawer-hot { box-shadow: 0 0 0 4px hsl(var(--wood)), 0 0 0 6px hsl(var(--view-accent)), 0 0 26px hsl(var(--view-accent) / .7); }
+.sched-drop-hint { padding: 10px; border: 2px dashed hsl(var(--view-accent) / .6); border-radius: 8px; color: hsl(214 45% 35%); }
+.sched-empty { color: hsl(var(--paper-ink) / .5); font-style: italic; }
+.sched-rail-closed { border-radius: 10px; color: hsl(var(--brass)); background: hsl(var(--wood)); border: 1px solid hsl(var(--brass) / .4); }
+.sched-badge { min-width: 18px; padding: 0 5px; border-radius: 99px; font-size: 11px; font-weight: 700; color: hsl(var(--paper)); background: hsl(4 60% 45%); }
+
+/* ── popover, toast, buttons ───────────────────────── */
+.sched-popover, .sched-toast {
+  color: hsl(var(--paper-ink)); border-radius: 10px;
+  background: radial-gradient(ellipse at 20% 0%, hsl(45 50% 95%), transparent 70%), hsl(var(--paper));
+  border: 1.5px solid hsl(var(--brass));
+  box-shadow: 0 0 0 3px hsl(var(--wood)), 0 0 0 4px hsl(var(--brass) / .4), var(--shadow-drop);
+}
+.sched-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; font-size: 12.5px; font-weight: 600; border-radius: 6px; border: 1px solid hsl(var(--paper-edge)); background: hsl(40 30% 82%); transition: transform .1s, box-shadow .1s; }
+.sched-btn:hover { box-shadow: 0 2px 6px -2px hsl(0 0% 0% / .5); transform: translateY(-1px); }
+.sched-btn:active { transform: translateY(1px); }
+.sched-btn-primary { color: hsl(var(--paper)); background: linear-gradient(hsl(var(--view-accent)), hsl(214 45% 40%)); border-color: hsl(var(--brass) / .8); }
+
+@media (prefers-reduced-motion: reduce) {
+  .sched-tile, .sched-token, .sched-flip, .sched-tool, .sched-btn, .sched-col, .sched-drawer { transition: none !important; }
+  .sched-flip:hover, .sched-tool:hover, .sched-btn:hover { transform: none; }
+}
