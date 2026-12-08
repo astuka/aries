@@ -1,0 +1,304 @@
+// Side card for the selected node: level, XP bar, sharpness, sparkline, quick practice log, milestones, history.
+import { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { X, Flame, Clock, Gem, Trash2, Plus, Lock, Star, Check, Anchor } from 'lucide-react';
+import {
+  FRAMEWORKS, INTENSITY_HINTS, INTENSITY_LABELS, intensityMult, dailyCredit, dayKey, fmtAgo, fmtHours, nodeColour, sharpnessLabel, xpForLevel,
+  type ComputedNode, type SkillEvent, type SkillParams,
+} from '@/lib/skills';
+import { iconFor } from './icons';
+
+type Props = {
+  node: ComputedNode;
+  nodes: Record<string, ComputedNode>;
+  events: (SkillEvent & { id: string })[];
+  params: SkillParams;
+  editing: boolean;
+  onClose: () => void;
+  onLog: (minutes: number, intensity: number, note: string) => Promise<void>;
+  onMilestone: (name: string, framework: string | null, level: string | null, unlock: number | null, achieved: boolean) => Promise<void>;
+  onAchieve: (id: string) => Promise<void>;
+  onDeleteEvent: (id: string) => Promise<void>;
+  onSelect: (id: string) => void;
+  onUpdate: (patch: Record<string, unknown>) => Promise<void>;
+  onAddChild: (name: string) => Promise<void>;
+  onArchive: () => Promise<void>;
+  onAdjust: (hours: number, note: string) => Promise<void>;
+};
+
+const MINUTES = [15, 30, 45, 60, 90, 120];
+
+export function DetailCard(p: Props) {
+  const n = p.node; const s = n.stats; const hue = n.hueResolved;
+  const col = nodeColour(s, hue, p.params);
+  const root = (() => { let cur = n; let g = 0; while (cur.parent_id && p.nodes[cur.parent_id] && !cur.icon && g++ < 30) cur = p.nodes[cur.parent_id]; return cur; })();
+  const Icon = iconFor(root.name, root.icon);
+  const accent = `oklch(0.82 0.13 ${hue})`;
+  const [minutes, setMinutes] = useState(30);
+  const [intensity, setIntensity] = useState(3);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msOpen, setMsOpen] = useState(false);
+  const [ms, setMs] = useState({ name: '', framework: '', level: '', unlock: '', achieved: false });
+  const [childName, setChildName] = useState('');
+  const [prior, setPrior] = useState('');
+
+  const ids = useMemo(() => {
+    const out = new Set<string>([n.id]); const stack = [...n.childIds];
+    while (stack.length && out.size < 500) { const c = stack.pop()!; if (out.has(c)) continue; out.add(c); stack.push(...(p.nodes[c]?.childIds ?? [])); }
+    return out;
+  }, [n.id, n.childIds, p.nodes]);
+  const history = useMemo(() => p.events.filter((e) => ids.has(e.skill_id)).slice(-12).reverse(), [p.events, ids]);
+  const spark = useMemo(() => {
+    const out: { k: string; v: number }[] = [];
+    for (let i = 29; i >= 0; i--) { const k = dayKey(new Date(Date.now() - i * 86400000).toISOString()); out.push({ k, v: s.daily[k] ?? 0 }); }
+    return out;
+  }, [s.daily]);
+  const sparkMax = Math.max(30, ...spark.map((d) => d.v));
+  const thirty = spark.reduce((a, d) => a + d.v, 0);
+  const milestones = n.childIds.map((c) => p.nodes[c]).filter((c) => c && c.kind === 'milestone');
+  const subskills = n.childIds.map((c) => p.nodes[c]).filter((c) => c && c.kind !== 'milestone');
+  const parent = n.parent_id ? p.nodes[n.parent_id] : null;
+  const preview = Math.round(dailyCredit(minutes * intensityMult(intensity, p.params), p.params));
+
+  const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };
+
+  return (
+    <motion.aside
+      key={n.id}
+      initial={{ x: 40, opacity: 0, rotate: 1.5 }} animate={{ x: 0, opacity: 1, rotate: 0 }} exit={{ x: 40, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+      className="absolute right-3 top-3 bottom-3 z-20 flex w-[360px] flex-col overflow-hidden rounded-xl border text-sm shadow-2xl"
+      style={{ borderColor: `oklch(0.6 0.1 ${hue} / 0.5)`, background: 'linear-gradient(180deg, oklch(0.19 0.03 285), oklch(0.14 0.02 285))', boxShadow: `0 0 0 1px oklch(0.1 0.01 280), 0 20px 60px -10px oklch(0.05 0.02 280), 0 0 40px -12px oklch(0.7 0.15 ${hue} / 0.5)` }}
+      data-testid="skill-card"
+    >
+      {/* header */}
+      <div className="relative flex items-start gap-3 border-b px-4 pb-3 pt-4" style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.3)` }}>
+        <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg" style={{ background: col.fill, boxShadow: `inset 0 1px 0 oklch(1 0 0 / 0.3), 0 0 ${8 + 18 * s.glow}px oklch(0.75 0.15 ${hue} / ${0.2 + 0.5 * s.glow})` }}>
+          {n.kind === 'milestone' ? (n.status === 'achieved' ? <Star size={22} color={col.text} /> : <Lock size={20} color="oklch(0.8 0.02 280)" />) : <Icon size={22} color={col.text} />}
+        </div>
+        <div className="min-w-0 flex-1">
+          {parent && <button className="text-[11px] uppercase tracking-widest opacity-60 hover:opacity-100" style={{ color: accent }} onClick={() => p.onSelect(parent.id)}>{parent.name} ›</button>}
+          <h2 className="font-display truncate text-2xl leading-tight" style={{ color: `oklch(0.95 0.05 ${hue})` }}>{n.name}</h2>
+          <div className="text-xs text-muted-foreground">
+            {n.kind === 'milestone' ? (n.status === 'achieved' ? 'Milestone achieved' : n.status === 'available' ? 'Milestone available' : `Locked until ${parent?.name ?? 'parent'} Lv ${n.unlock_level}`) : `${s.stage}${s.anchorLabel ? ` · anchored by ${s.anchorLabel}` : ''}`}
+          </div>
+        </div>
+        <button onClick={p.onClose} className="rounded p-1 text-muted-foreground hover:bg-white/10 hover:text-foreground" aria-label="Close"><X size={18} /></button>
+      </div>
+
+      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
+        {n.kind !== 'milestone' && (
+          <>
+            {/* level + xp bar */}
+            <div className="flex items-end gap-3">
+              <motion.div key={s.level} className="font-display text-5xl leading-none" style={{ color: accent, textShadow: `0 0 ${12 * s.glow}px oklch(0.8 0.15 ${hue})` }}
+                initial={{ scale: 1.6, filter: 'brightness(2)' }} animate={{ scale: 1, filter: 'brightness(1)' }} transition={{ type: 'spring', stiffness: 260, damping: 14 }}>
+                {s.xp > 0 ? s.level : '—'}
+              </motion.div>
+              <div className="flex-1 pb-1">
+                <div className="mb-1 flex justify-between text-[11px] text-muted-foreground">
+                  <span>{Math.round(s.xp).toLocaleString()} XP</span>
+                  <span>Lv {s.level + 1} at {Math.round(xpForLevel(s.level + 1, p.params)).toLocaleString()}</span>
+                </div>
+                <div className="h-2.5 overflow-hidden rounded-full bg-black/50 ring-1 ring-white/5">
+                  <motion.div className="h-full rounded-full" style={{ background: `linear-gradient(90deg, oklch(0.6 0.12 ${hue}), oklch(0.88 0.14 ${hue}))` }}
+                    initial={false} animate={{ width: `${Math.max(2, s.progress * 100)}%` }} transition={{ type: 'spring', stiffness: 120, damping: 20 }} />
+                </div>
+                <div className="mt-1 text-[11px] text-muted-foreground">{Math.round(s.xpForNext - s.xpIntoLevel).toLocaleString()} XP to go · {fmtHours(s.hours)} total</div>
+              </div>
+            </div>
+
+            {/* stat chips */}
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <Stat icon={<Gem size={14} />} label={s.xp > 0 ? sharpnessLabel(s.sharpness) : 'Unpractised'} value={s.xp > 0 ? `${Math.round(s.sharpness * 100)}%` : '—'} title={`Sharpness: forgetting curve since last practice. Stability ${Math.round(s.stabilityDays)} days (time until it drops to 90%). Rust never removes XP.`} hue={hue} bar={s.sharpness} />
+              <Stat icon={<Flame size={14} />} label="Streak" value={`${s.streak}d`} title={`Best ${s.bestStreak} days · ${s.practiceDays} practice days`} hue={hue} />
+              <Stat icon={<Clock size={14} />} label="Last" value={fmtAgo(s.daysSince)} title={s.lastPracticed ?? ''} hue={hue} />
+            </div>
+
+            {/* sparkline */}
+            <div>
+              <div className="mb-1 flex justify-between text-[11px] uppercase tracking-wider text-muted-foreground"><span>Last 30 days</span><span>{fmtHours(thirty / 60)} credited</span></div>
+              <svg viewBox="0 0 300 44" className="h-11 w-full" aria-label="Practice over the last 30 days">
+                {spark.map((d, i) => {
+                  const h = d.v > 0 ? Math.max(3, (d.v / sparkMax) * 40) : 1.5;
+                  return <rect key={d.k} x={i * 10 + 1} y={44 - h} width={8} height={h} rx={1.5} fill={d.v > 0 ? `oklch(${0.55 + 0.35 * (d.v / sparkMax)} 0.13 ${hue})` : 'oklch(0.3 0.01 280)'}><title>{`${d.k}: ${Math.round(d.v)} XP`}</title></rect>;
+                })}
+              </svg>
+            </div>
+
+            {/* log practice */}
+            <div className="rounded-lg border p-3" style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.35)`, background: 'oklch(0.12 0.02 285 / 0.6)' }}>
+              <div className="mb-2 font-display text-base" style={{ color: accent }}>Log practice</div>
+              <div className="mb-2 flex flex-wrap gap-1">
+                {MINUTES.map((m) => (
+                  <button key={m} onClick={() => setMinutes(m)} className="tactile rounded-md px-2 py-1 text-xs"
+                    style={{ background: minutes === m ? `oklch(0.7 0.13 ${hue})` : 'oklch(0.25 0.02 285)', color: minutes === m ? 'oklch(0.15 0.02 285)' : undefined }}>{m}m</button>
+                ))}
+                <input type="number" min={1} max={720} value={minutes} onChange={(e) => setMinutes(Math.max(1, Math.min(720, Number(e.target.value) || 1)))}
+                  className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-1 text-xs" aria-label="Minutes" />
+              </div>
+              <div className="mb-2 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Intensity">
+                {INTENSITY_LABELS.map((l, i) => (
+                  <button key={l} role="radio" aria-checked={intensity === i + 1} title={INTENSITY_HINTS[i]} onClick={() => setIntensity(i + 1)}
+                    className="tactile rounded-md px-1 py-1.5 text-[11px] leading-tight"
+                    style={{ background: intensity === i + 1 ? `oklch(${0.45 + i * 0.1} 0.13 ${hue})` : 'oklch(0.22 0.02 285)', color: intensity === i + 1 && i >= 2 ? 'oklch(0.14 0.02 285)' : undefined }}>
+                    <span className="block">{'◆'.repeat(i + 1)}</span>{l}
+                  </button>
+                ))}
+              </div>
+              <div className="mb-2 text-[11px] text-muted-foreground">{INTENSITY_HINTS[intensity - 1]}</div>
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you work on? (optional)"
+                className="mb-2 w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-xs" onKeyDown={(e) => { if (e.key === 'Enter') run(() => p.onLog(minutes, intensity, note).then(() => setNote(''))); }} />
+              <button disabled={busy} onClick={() => run(() => p.onLog(minutes, intensity, note).then(() => setNote('')))}
+                className="tactile w-full rounded-md py-2 font-display text-base disabled:opacity-50" data-testid="log-practice"
+                style={{ background: `linear-gradient(180deg, oklch(0.78 0.14 ${hue}), oklch(0.6 0.13 ${hue}))`, color: 'oklch(0.14 0.02 285)', boxShadow: `0 4px 14px -4px oklch(0.7 0.15 ${hue} / 0.6)` }}>
+                Channel {minutes} min · +{preview} XP
+              </button>
+            </div>
+
+            {/* sub-skills */}
+            {subskills.length > 0 && (
+              <Section title="Sub-skills">
+                {subskills.map((c) => (
+                  <button key={c.id} onClick={() => p.onSelect(c.id)} className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-white/5">
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: nodeColour(c.stats, c.hueResolved, p.params).fill }} />
+                    <span className="flex-1 truncate">{c.name}</span>
+                    <span className="font-display text-xs" style={{ color: accent }}>{c.stats.xp > 0 ? `Lv ${c.stats.level}` : '—'}</span>
+                  </button>
+                ))}
+              </Section>
+            )}
+
+            {/* milestones */}
+            <Section title="Milestones" action={<button className="text-xs opacity-70 hover:opacity-100" style={{ color: accent }} onClick={() => setMsOpen((v) => !v)}><Plus size={12} className="inline" /> Add</button>}>
+              {milestones.length === 0 && !msOpen && <div className="text-xs text-muted-foreground">Gates on this branch: exams, finished pieces, shipped work.</div>}
+              {milestones.map((m) => (
+                <div key={m.id} className="flex items-center gap-2 py-0.5">
+                  {m.status === 'achieved' ? <Star size={13} color={accent} fill={accent} /> : m.status === 'available' ? <span className="ml-0.5 h-2.5 w-2.5 rotate-45 border" style={{ borderColor: accent }} /> : <Lock size={13} className="text-muted-foreground" />}
+                  <button className="flex-1 truncate text-left hover:underline" onClick={() => p.onSelect(m.id)}>{m.name}</button>
+                  {m.framework && <span className="rounded bg-white/5 px-1 text-[10px] text-muted-foreground"><Anchor size={9} className="inline" /> {m.framework} {m.framework_level}</span>}
+                  {m.status !== 'achieved' && (
+                    <button disabled={busy} className="rounded px-1.5 py-0.5 text-[11px] hover:bg-white/10" style={{ color: accent }} onClick={() => run(() => p.onAchieve(m.id))} title="Mark achieved"><Check size={12} className="inline" /> Done</button>
+                  )}
+                </div>
+              ))}
+              {msOpen && (
+                <div className="mt-2 space-y-1.5 rounded-md bg-black/20 p-2">
+                  <input value={ms.name} onChange={(e) => setMs({ ...ms, name: e.target.value })} placeholder="e.g. Pass HSK 3, Finish a full illustration" className="w-full rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" />
+                  <div className="flex gap-1">
+                    <select value={ms.framework} onChange={(e) => setMs({ ...ms, framework: e.target.value, level: '' })} className="flex-1 rounded border border-white/10 bg-black/30 px-1 py-1 text-xs" aria-label="Framework">
+                      <option value="">No framework</option>
+                      {Object.entries(FRAMEWORKS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+                    </select>
+                    {ms.framework && (
+                      <select value={ms.level} onChange={(e) => setMs({ ...ms, level: e.target.value })} className="w-20 rounded border border-white/10 bg-black/30 px-1 py-1 text-xs" aria-label="Framework level">
+                        <option value="">Level</option>
+                        {Object.keys(FRAMEWORKS[ms.framework].levels).map((l) => <option key={l} value={l}>{l}</option>)}
+                      </select>
+                    )}
+                    <input value={ms.unlock} onChange={(e) => setMs({ ...ms, unlock: e.target.value.replace(/\D/g, '') })} placeholder="unlock Lv" className="w-20 rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={ms.achieved} onChange={(e) => setMs({ ...ms, achieved: e.target.checked })} /> Already achieved</label>
+                  {ms.framework && ms.level && <div className="text-[11px] text-muted-foreground">Achieving it anchors {n.name} to at least {FRAMEWORKS[ms.framework].levels[ms.level]} h (published study-hour estimate).</div>}
+                  <button disabled={busy || !ms.name.trim()} className="tactile w-full rounded py-1 text-xs disabled:opacity-40" style={{ background: `oklch(0.4 0.1 ${hue})` }}
+                    onClick={() => run(async () => { await p.onMilestone(ms.name.trim(), ms.framework || null, ms.level || null, ms.unlock ? Number(ms.unlock) : null, ms.achieved); setMs({ name: '', framework: '', level: '', unlock: '', achieved: false }); setMsOpen(false); })}>
+                    Place milestone
+                  </button>
+                </div>
+              )}
+            </Section>
+          </>
+        )}
+
+        {n.kind === 'milestone' && (
+          <div className="space-y-3">
+            {n.framework && <div className="rounded-md bg-black/20 p-2 text-xs text-muted-foreground"><Anchor size={12} className="inline" /> {FRAMEWORKS[n.framework.toUpperCase()]?.label ?? n.framework} {n.framework_level}: achieving it anchors {parent?.name} to at least {FRAMEWORKS[n.framework.toUpperCase()]?.levels[n.framework_level ?? ''] ?? '?'} h.</div>}
+            {n.unlock_level ? <div className="text-xs text-muted-foreground">Unlocks at {parent?.name} Lv {n.unlock_level} (now Lv {parent?.stats.level ?? '?'}).</div> : null}
+            {n.status !== 'achieved' && (
+              <button disabled={busy} onClick={() => run(() => p.onAchieve(n.id))} className="tactile w-full rounded-md py-2 font-display text-base"
+                style={{ background: `linear-gradient(180deg, oklch(0.8 0.14 ${hue}), oklch(0.62 0.13 ${hue}))`, color: 'oklch(0.14 0.02 285)' }}>
+                {n.status === 'locked' ? 'Achieved anyway' : 'Mark achieved'}
+              </button>
+            )}
+            {n.status === 'achieved' && <div className="font-display text-lg" style={{ color: accent }}>★ Achieved</div>}
+          </div>
+        )}
+
+        {/* edit */}
+        {p.editing && (
+          <Section title="Edit">
+            <div className="space-y-2">
+              <input defaultValue={n.name} onBlur={(e) => e.target.value.trim() && e.target.value !== n.name && p.onUpdate({ name: e.target.value.trim() })} className="w-full rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" aria-label="Name" />
+              {n.kind === 'category' && (
+                <label className="block text-xs text-muted-foreground">Hue
+                  <input type="range" min={0} max={360} defaultValue={n.hue ?? hue} onPointerUp={(e) => p.onUpdate({ hue: Number((e.target as HTMLInputElement).value) })} onKeyUp={(e) => p.onUpdate({ hue: Number((e.target as HTMLInputElement).value) })}
+                    className="w-full" style={{ accentColor: accent }} />
+                </label>
+              )}
+              {n.kind !== 'milestone' && (
+                <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground" title="Rust speed: 0.5 = motor skill that fades slowly, 1.5 = fragile knowledge">Rust speed
+                  <select defaultValue={String(n.decay ?? 1)} onChange={(e) => p.onUpdate({ decay: Number(e.target.value) })} className="rounded border border-white/10 bg-black/30 px-1 py-0.5">
+                    {[0.5, 0.6, 0.8, 1, 1.2, 1.5, 2].map((d) => <option key={d} value={d}>{d}×</option>)}
+                  </select>
+                </label>
+              )}
+              {n.kind !== 'milestone' && (
+                <div className="flex gap-1">
+                  <input value={childName} onChange={(e) => setChildName(e.target.value)} placeholder="New sub-skill" className="flex-1 rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" />
+                  <button disabled={!childName.trim() || busy} onClick={() => run(async () => { await p.onAddChild(childName.trim()); setChildName(''); })} className="rounded bg-white/10 px-2 text-xs disabled:opacity-40">Add</button>
+                </div>
+              )}
+              {n.kind !== 'milestone' && (
+                <div className="flex gap-1" title="Prior experience before you started logging. Recorded as an adjust event.">
+                  <input value={prior} onChange={(e) => setPrior(e.target.value.replace(/[^\d.]/g, ''))} placeholder="Prior experience (hours)" className="flex-1 rounded border border-white/10 bg-black/30 px-2 py-1 text-xs" />
+                  <button disabled={!prior || busy} onClick={() => run(async () => { await p.onAdjust(Number(prior), 'Prior experience'); setPrior(''); })} className="rounded bg-white/10 px-2 text-xs disabled:opacity-40">Add</button>
+                </div>
+              )}
+              <button onClick={() => { if (confirm(`Archive "${n.name}"? Its events are kept; children move up a level.`)) void p.onArchive(); }} className="flex items-center gap-1 text-xs text-red-300/80 hover:text-red-300"><Trash2 size={12} /> Archive node</button>
+            </div>
+          </Section>
+        )}
+
+        {/* history */}
+        <Section title="Recent">
+          {history.length === 0 && <div className="text-xs text-muted-foreground">Nothing logged yet.</div>}
+          {history.map((e) => {
+            const on = p.nodes[e.skill_id];
+            return (
+              <div key={e.id} className="group flex items-start gap-2 border-b border-white/5 py-1 text-xs last:border-0">
+                <span className="w-14 shrink-0 text-muted-foreground">{new Date(e.occurred_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+                <span className="flex-1">
+                  {e.kind === 'practice' ? <>{e.minutes}m <span className="text-muted-foreground">{INTENSITY_LABELS[(e.intensity ?? 2) - 1]}</span></> : e.kind === 'adjust' ? <>{Math.round((e.xp ?? 0) / 60)} h prior</> : <>★ {on?.name ?? 'milestone'}</>}
+                  {on && on.id !== n.id && e.kind === 'practice' && <span className="text-muted-foreground"> · {on.name}</span>}
+                  {e.note && <span className="block text-muted-foreground">{e.note}</span>}
+                </span>
+                <span className="text-[10px] text-muted-foreground/70">{e.source?.replace(/^agent:/, '⟡ ')}</span>
+                <button className="opacity-0 transition group-hover:opacity-70 hover:!opacity-100" title="Delete entry" onClick={() => { if (confirm('Delete this entry?')) void p.onDeleteEvent(e.id); }}><Trash2 size={11} /></button>
+              </div>
+            );
+          })}
+        </Section>
+      </div>
+    </motion.aside>
+  );
+}
+
+function Stat({ icon, label, value, title, hue, bar }: { icon: React.ReactNode; label: string; value: string; title: string; hue: number; bar?: number }) {
+  return (
+    <div className="rounded-md bg-black/25 px-1 py-1.5 ring-1 ring-white/5" title={title}>
+      <div className="flex items-center justify-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">{icon}{label}</div>
+      <div className="font-display text-lg leading-tight" style={{ color: `oklch(0.9 0.06 ${hue})` }}>{value}</div>
+      {bar !== undefined && <div className="mx-2 mt-0.5 h-1 rounded bg-black/50"><div className="h-full rounded" style={{ width: `${bar * 100}%`, background: `oklch(0.75 ${0.03 + 0.14 * bar} ${hue})` }} /></div>}
+    </div>
+  );
+}
+
+function Section({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="mb-1 flex items-center justify-between text-[11px] uppercase tracking-wider text-muted-foreground"><span>{title}</span>{action}</div>
+      {children}
+    </div>
+  );
+}
