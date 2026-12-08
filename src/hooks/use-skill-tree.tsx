@@ -1,0 +1,960 @@
+import {
+  createContext,
+  useContext,
+  useState,
+  ReactNode,
+  useEffect,
+  useCallback,
+  useRef,
+  useMemo,
+} from 'react';
+import type {
+  SkillNode,
+  SkillEdge,
+  SkillTreeData,
+  SkillNodeType,
+  TextBox,
+  SkillTreeSnapshot,
+  SkillNodeCompact,
+} from '@/lib/types';
+import { getDb } from '@/lib/database';
+import { useUser } from '@/hooks/use-user';
+import { useToast } from '@/hooks/use-toast';
+
+interface UpdateNodeOptions {
+  skipPersist?: boolean;
+}
+
+interface SkillTreeContextType {
+  nodes: Record<string, SkillNode>;
+  edges: Record<string, SkillEdge>;
+  textBoxes: Record<string, TextBox>;
+  resetCount: number;
+  addNode: (type: SkillNodeType, x: number, y: number, label?: string) => string;
+  updateNode: (id: string, data: Partial<SkillNode>, options?: UpdateNodeOptions) => void;
+  updateNodes: (updates: Array<{ id: string; data: Partial<SkillNode> }>, options?: UpdateNodeOptions) => void;
+  deleteNode: (id: string) => void;
+  deleteNodes: (ids: string[]) => void;
+  addEdge: (source: string, target: string) => void;
+  deleteEdge: (id: string) => void;
+  toggleNodeCheck: (id: string) => void;
+  toggleNodeHighlight: (id: string) => void;
+  addTextBox: (x: number, y: number, text?: string) => string;
+  updateTextBox: (id: string, data: Partial<TextBox>, options?: UpdateNodeOptions) => void;
+  deleteTextBox: (id: string) => void;
+  isLoading: boolean;
+  getIncomingEdges: (nodeId: string) => SkillEdge[];
+  getOutgoingEdges: (nodeId: string) => SkillEdge[];
+  pendingTasksAndRoutines: number;
+  saveToDb: () => void;
+  manualDailyReset: () => Promise<boolean>;
+  manualDailyResetNoDamage: () => Promise<boolean>;
+  resetAllDecay: () => void;
+  resetHistory: SkillTreeSnapshot[];
+  restoreSnapshot: (snapshot: SkillTreeSnapshot) => void;
+}
+
+const SkillTreeContext = createContext<SkillTreeContextType | undefined>(undefined);
+
+const emptyData: SkillTreeData = {
+  nodes: {},
+  edges: {},
+  textBoxes: {},
+  resetCount: 0,
+};
+
+const MAX_SNAPSHOTS = 10;
+
+// Base health reward for leaf nodes
+const BASE_HEALTH_REWARD = 10;
+// Combo multiplier for branch completion
+const COMBO_MULTIPLIER = 5;
+
+// Base health penalty for unchecked routine/task nodes
+export const BASE_HEALTH_PENALTY = 10;
+// Decay increment per reset
+export const DECAY_INCREMENT = 5;
+
+export function getDecayHealthPenalty(daysSinceLastCompletion: number | null | undefined): number {
+  if (daysSinceLastCompletion === null || daysSinceLastCompletion === undefined) {
+    return BASE_HEALTH_PENALTY;
+  }
+  return BASE_HEALTH_PENALTY + (daysSinceLastCompletion - 1) * DECAY_INCREMENT;
+}
+
+function compactNode(node: SkillNode): SkillNodeCompact {
+  const compact: SkillNodeCompact = {
+    id: node.id,
+    type: node.type,
+    x: node.x,
+    y: node.y,
+    label: node.label,
+    checked: node.checked,
+  };
+  if (node.url) compact.url = node.url;
+  if (node.lastResetCount !== null && node.lastResetCount !== undefined) compact.lastResetCount = node.lastResetCount;
+  if (node.checkedThisReset) compact.checkedThisReset = node.checkedThisReset;
+  if (node.timesCheckedThisReset && node.timesCheckedThisReset > 0) compact.timesCheckedThisReset = node.timesCheckedThisReset;
+  if (node.streak && node.streak > 0) compact.streak = node.streak;
+  if (node.resetsSinceLastCompletion !== null && node.resetsSinceLastCompletion !== undefined) {
+    compact.resetsSinceLastCompletion = node.resetsSinceLastCompletion;
+  }
+  if (node.highlighted) compact.highlighted = node.highlighted;
+  return compact;
+}
+
+function expandNode(compact: SkillNodeCompact): SkillNode {
+  return {
+    id: compact.id,
+    type: compact.type,
+    x: compact.x,
+    y: compact.y,
+    label: compact.label,
+    checked: compact.checked,
+    url: compact.url ?? null,
+    lastResetCount: compact.lastResetCount ?? null,
+    lastCheckedDate: null,
+    checkedThisReset: compact.checkedThisReset,
+    timesCheckedThisReset: compact.timesCheckedThisReset,
+    streak: compact.streak,
+    resetsSinceLastCompletion: compact.resetsSinceLastCompletion ?? null,
+    daysSinceLastCompletion: null,
+    highlighted: compact.highlighted,
+  };
+}
+
+function dbSnapshotToSnapshot(row: Record<string, unknown>): SkillTreeSnapshot {
+  return {
+    id: String(row.id),
+    resetCount: Number(row.reset_count ?? 0),
+    timestamp: String(row.timestamp),
+    data: row.data as SkillTreeSnapshot['data'],
+    health: row.health != null ? Number(row.health) : undefined,
+    nodeCount: row.node_count != null ? Number(row.node_count) : undefined,
+    edgeCount: row.edge_count != null ? Number(row.edge_count) : undefined,
+  };
+}
+
+export function SkillTreeProvider({ children }: { children: ReactNode }) {
+  const { user: currentUser, updateHealth } = useUser();
+  const { toast } = useToast();
+
+  const [data, setData] = useState<SkillTreeData>(emptyData);
+  const [snapshots, setSnapshots] = useState<SkillTreeSnapshot[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Save to database (debounced for frequent updates like dragging)
+  const saveToDB = useCallback((newData: SkillTreeData) => {
+    const db = getDb();
+    db.saveSkillTree(newData);
+  }, []);
+
+  // Debounced save for performance during drag operations
+  const debouncedSave = useCallback((newData: SkillTreeData) => {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
+    saveTimeoutRef.current = setTimeout(() => {
+      saveToDB(newData);
+    }, 300);
+  }, [saveToDB]);
+
+  // Load on mount
+  useEffect(() => {
+    async function loadData() {
+      const db = getDb();
+      try {
+        const [treeData, snapshotRows] = await Promise.all([
+          db.getSkillTree(),
+          db.getSnapshots(MAX_SNAPSHOTS),
+        ]);
+
+        const parsed = treeData as unknown as SkillTreeData;
+        setData({
+          nodes: parsed.nodes || {},
+          edges: parsed.edges || {},
+          textBoxes: parsed.textBoxes || {},
+          resetCount: parsed.resetCount ?? 0,
+        });
+
+        setSnapshots((snapshotRows as Record<string, unknown>[]).map(dbSnapshotToSnapshot));
+      } catch (error) {
+        console.error('Failed to load skill tree:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    loadData();
+  }, []);
+
+  const pendingTasksAndRoutines = useMemo(() => {
+    const currentResetCount = data.resetCount ?? 0;
+    return Object.values(data.nodes).filter(node => {
+      if (node.type !== 'task' && node.type !== 'routine') return false;
+      if (node.type === 'task') return !node.checked;
+      if (node.type === 'routine') return node.lastResetCount !== currentResetCount;
+      return false;
+    }).length;
+  }, [data.nodes, data.resetCount]);
+
+  const addNode = useCallback((type: SkillNodeType, x: number, y: number, label: string = '') => {
+    if (type === 'goal') {
+      const existingGoal = Object.values(data.nodes).find(node => node.type === 'goal');
+      if (existingGoal) {
+        toast({
+          variant: 'destructive',
+          title: 'Only One Goal Node Allowed',
+          description: 'You can only have one goal node at a time.',
+        });
+        return '';
+      }
+    }
+
+    const id = crypto.randomUUID();
+    const defaultLabels: Record<SkillNodeType, string> = {
+      goal: 'Main Goal',
+      skill: 'New Skill',
+      routine: 'New Routine',
+      task: 'New Task',
+      habit: 'New Habit',
+    };
+    const newNode: SkillNode = {
+      id,
+      type,
+      x,
+      y,
+      label: label || defaultLabels[type] || 'New Node',
+      checked: false,
+      lastCheckedDate: null,
+      lastResetCount: null,
+    };
+
+    const newData = { ...data, nodes: { ...data.nodes, [id]: newNode } };
+    setData(newData);
+    saveToDB(newData);
+    return id;
+  }, [data, saveToDB, toast]);
+
+  const updateNode = useCallback((id: string, updates: Partial<SkillNode>, options?: UpdateNodeOptions) => {
+    if (!data.nodes[id]) return;
+
+    const newData = {
+      ...data,
+      nodes: { ...data.nodes, [id]: { ...data.nodes[id], ...updates } },
+    };
+    setData(newData);
+    if (!options?.skipPersist) {
+      saveToDB(newData);
+    }
+  }, [data, saveToDB]);
+
+  const updateNodes = useCallback((updates: Array<{ id: string; data: Partial<SkillNode> }>, options?: UpdateNodeOptions) => {
+    if (updates.length === 0) return;
+
+    const newNodes = { ...data.nodes };
+    let hasChanges = false;
+
+    for (const update of updates) {
+      if (newNodes[update.id]) {
+        newNodes[update.id] = { ...newNodes[update.id], ...update.data };
+        hasChanges = true;
+      }
+    }
+
+    if (!hasChanges) return;
+
+    const newData = { ...data, nodes: newNodes };
+    setData(newData);
+    if (!options?.skipPersist) {
+      saveToDB(newData);
+    }
+  }, [data, saveToDB]);
+
+  const saveToDb = useCallback(() => {
+    saveToDB(data);
+  }, [data, saveToDB]);
+
+  const deleteNode = useCallback((id: string) => {
+    const newNodes = { ...data.nodes };
+    delete newNodes[id];
+
+    const newEdges = { ...data.edges };
+    Object.keys(newEdges).forEach(edgeId => {
+      if (newEdges[edgeId].source === id || newEdges[edgeId].target === id) {
+        delete newEdges[edgeId];
+      }
+    });
+
+    const newData = { ...data, nodes: newNodes, edges: newEdges };
+    setData(newData);
+    saveToDB(newData);
+  }, [data, saveToDB]);
+
+  const deleteNodes = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+
+    const newNodes = { ...data.nodes };
+    ids.forEach(id => delete newNodes[id]);
+
+    const newEdges = { ...data.edges };
+    const deletedNodeIds = new Set(ids);
+    Object.keys(newEdges).forEach(edgeId => {
+      const edge = newEdges[edgeId];
+      if (deletedNodeIds.has(edge.source) || deletedNodeIds.has(edge.target)) {
+        delete newEdges[edgeId];
+      }
+    });
+
+    const newData = { ...data, nodes: newNodes, edges: newEdges };
+    setData(newData);
+    saveToDB(newData);
+  }, [data, saveToDB]);
+
+  const addEdge = useCallback((source: string, target: string) => {
+    if (source === target) return;
+    const exists = Object.values(data.edges).some(e =>
+      (e.source === source && e.target === target) ||
+      (e.source === target && e.target === source)
+    );
+    if (exists) return;
+
+    const id = crypto.randomUUID();
+    const newEdge: SkillEdge = { id, source, target };
+    const newData = { ...data, edges: { ...data.edges, [id]: newEdge } };
+    setData(newData);
+    saveToDB(newData);
+  }, [data, saveToDB]);
+
+  const deleteEdge = useCallback((id: string) => {
+    const newEdges = { ...data.edges };
+    delete newEdges[id];
+    const newData = { ...data, edges: newEdges };
+    setData(newData);
+    saveToDB(newData);
+  }, [data, saveToDB]);
+
+  const getIncomingEdges = useCallback((nodeId: string) => {
+    return Object.values(data.edges).filter(e => e.target === nodeId);
+  }, [data.edges]);
+
+  const getOutgoingEdges = useCallback((nodeId: string) => {
+    return Object.values(data.edges).filter(e => e.source === nodeId);
+  }, [data.edges]);
+
+  const addTextBox = useCallback((x: number, y: number, text: string = 'New Text') => {
+    const id = crypto.randomUUID();
+    const newTextBox: TextBox = { id, x, y, text };
+    const newData = {
+      ...data,
+      textBoxes: { ...data.textBoxes, [id]: newTextBox },
+    };
+    setData(newData);
+    saveToDB(newData);
+    return id;
+  }, [data, saveToDB]);
+
+  const updateTextBox = useCallback((id: string, updates: Partial<TextBox>, options?: UpdateNodeOptions) => {
+    if (!data.textBoxes?.[id]) return;
+    const newData = {
+      ...data,
+      textBoxes: {
+        ...data.textBoxes,
+        [id]: { ...data.textBoxes[id], ...updates },
+      },
+    };
+    setData(newData);
+    if (!options?.skipPersist) {
+      saveToDB(newData);
+    }
+  }, [data, saveToDB]);
+
+  const deleteTextBox = useCallback((id: string) => {
+    const newTextBoxes = { ...data.textBoxes };
+    delete newTextBoxes[id];
+    const newData = { ...data, textBoxes: newTextBoxes };
+    setData(newData);
+    saveToDB(newData);
+  }, [data, saveToDB]);
+
+  // Helper to get all neighbors of a node
+  const getAllNeighbors = useCallback((nId: string) => {
+    const connectedIds = new Set<string>();
+    Object.values(data.edges).forEach(e => {
+      if (e.source === nId) connectedIds.add(e.target);
+      if (e.target === nId) connectedIds.add(e.source);
+    });
+    return Object.values(data.nodes).filter(n => connectedIds.has(n.id));
+  }, [data.edges, data.nodes]);
+
+  // Calculate combo health for branch completion
+  const calculateComboHealth = useCallback((nodeId: string, nodesState: Record<string, SkillNode>, incomingHealth: number = BASE_HEALTH_REWARD): number => {
+    const node = nodesState[nodeId];
+    if (!node) return incomingHealth;
+
+    const childTypes: SkillNodeType[] = node.type === 'goal' ? ['skill'] : ['routine', 'task', 'habit'];
+    const childNodes = getAllNeighbors(nodeId).filter(n => childTypes.includes(n.type));
+
+    if (childNodes.length === 0) return incomingHealth;
+
+    const allChildrenChecked = childNodes.every(child => nodesState[child.id]?.checked);
+    if (!allChildrenChecked) return 0;
+
+    let maxIncomingHealth = 0;
+    childNodes.forEach(child => {
+      const childNodeType = nodesState[child.id]?.type;
+      if (childNodeType === 'task' || childNodeType === 'routine' || childNodeType === 'habit') {
+        maxIncomingHealth = Math.max(maxIncomingHealth, BASE_HEALTH_REWARD);
+      } else {
+        const childCombo = calculateComboHealth(child.id, nodesState, BASE_HEALTH_REWARD);
+        maxIncomingHealth = Math.max(maxIncomingHealth, childCombo);
+      }
+    });
+
+    return maxIncomingHealth * COMBO_MULTIPLIER;
+  }, [getAllNeighbors]);
+
+  // Toggle node check (Reset Counter System)
+  const toggleNodeCheck = useCallback((id: string) => {
+    const node = data.nodes[id];
+    if (!node) return;
+
+    const currentResetCount = data.resetCount ?? 0;
+    const isRoutine = node.type === 'routine';
+    const isTask = node.type === 'task';
+    const isHabit = node.type === 'habit';
+
+    const newNodes = { ...data.nodes };
+    let isChecking = false;
+    let shouldUpdate = false;
+
+    if (isHabit) {
+      const wasCheckedThisReset = node.checkedThisReset && node.lastResetCount === currentResetCount;
+      if (!wasCheckedThisReset) {
+        let resetsSince: number | null = null;
+        if (node.lastResetCount !== null && node.lastResetCount !== undefined) {
+          resetsSince = Math.max(0, currentResetCount - node.lastResetCount);
+        } else {
+          resetsSince = node.resetsSinceLastCompletion !== null && node.resetsSinceLastCompletion !== undefined
+            ? Math.max(0, node.resetsSinceLastCompletion)
+            : Math.max(0, currentResetCount);
+        }
+        isChecking = true;
+        newNodes[id] = {
+          ...node,
+          checked: true,
+          checkedThisReset: true,
+          lastResetCount: currentResetCount,
+          timesCheckedThisReset: 1,
+          resetsSinceLastCompletion: resetsSince,
+          highlighted: false,
+        };
+        shouldUpdate = true;
+      } else {
+        isChecking = true;
+        newNodes[id] = {
+          ...node,
+          timesCheckedThisReset: (node.timesCheckedThisReset || 0) + 1,
+          highlighted: false,
+        };
+        shouldUpdate = true;
+      }
+    } else if (isTask) {
+      isChecking = !node.checked;
+      newNodes[id] = {
+        ...node,
+        checked: isChecking,
+        lastResetCount: isChecking ? currentResetCount : node.lastResetCount,
+        resetsSinceLastCompletion: isChecking ? null : node.resetsSinceLastCompletion,
+        highlighted: isChecking ? false : node.highlighted,
+      };
+      shouldUpdate = true;
+    } else if (isRoutine) {
+      const wasCheckedThisReset = node.checked && node.lastResetCount === currentResetCount;
+      isChecking = !wasCheckedThisReset;
+
+      if (isChecking) {
+        newNodes[id] = {
+          ...node,
+          checked: true,
+          lastResetCount: currentResetCount,
+          streak: (node.streak || 0) + 1,
+          resetsSinceLastCompletion: null,
+          highlighted: false,
+        };
+      } else {
+        newNodes[id] = {
+          ...node,
+          checked: false,
+          lastResetCount: node.lastResetCount,
+          streak: Math.max(0, (node.streak || 0) - 1),
+        };
+      }
+      shouldUpdate = true;
+    }
+
+    if (!shouldUpdate) return;
+
+    // Auto-check skill/goal nodes if all children are checked
+    if (isChecking && (isTask || isRoutine || isHabit)) {
+      const connectedSkillIds = new Set<string>();
+      Object.values(data.edges).forEach(e => {
+        if (e.source === id || e.target === id) {
+          const otherId = e.source === id ? e.target : e.source;
+          if (newNodes[otherId]?.type === 'skill') connectedSkillIds.add(otherId);
+        }
+      });
+
+      connectedSkillIds.forEach(skillId => {
+        const skillNode = newNodes[skillId];
+        if (!skillNode || skillNode.checked) return;
+
+        const childIds = new Set<string>();
+        Object.values(data.edges).forEach(e => {
+          if (e.source === skillId) childIds.add(e.target);
+          if (e.target === skillId) childIds.add(e.source);
+        });
+        const childNodes = Object.values(newNodes).filter(n =>
+          childIds.has(n.id) && (n.type === 'routine' || n.type === 'task' || n.type === 'habit')
+        );
+
+        const allChecked = childNodes.length > 0 && childNodes.every(child => child.checked);
+        if (allChecked) {
+          newNodes[skillId] = { ...skillNode, checked: true, lastResetCount: currentResetCount };
+
+          // Check goal nodes
+          const connectedGoalIds = new Set<string>();
+          Object.values(data.edges).forEach(e => {
+            if (e.source === skillId || e.target === skillId) {
+              const otherId = e.source === skillId ? e.target : e.source;
+              if (newNodes[otherId]?.type === 'goal') connectedGoalIds.add(otherId);
+            }
+          });
+
+          connectedGoalIds.forEach(goalId => {
+            const goalNode = newNodes[goalId];
+            if (!goalNode || goalNode.checked) return;
+
+            const goalChildIds = new Set<string>();
+            Object.values(data.edges).forEach(e => {
+              if (e.source === goalId) goalChildIds.add(e.target);
+              if (e.target === goalId) goalChildIds.add(e.source);
+            });
+            const goalChildSkills = Object.values(newNodes).filter(n =>
+              goalChildIds.has(n.id) && n.type === 'skill'
+            );
+
+            const allSkillsChecked = goalChildSkills.length > 0 && goalChildSkills.every(s => s.checked);
+            if (allSkillsChecked) {
+              newNodes[goalId] = { ...goalNode, checked: true, lastResetCount: currentResetCount };
+            }
+          });
+        }
+      });
+    }
+
+    // Award health for checking
+    if (isChecking) {
+      let healthReward = BASE_HEALTH_REWARD;
+
+      // Check for combo rewards on parent skill/goal nodes
+      const connectedIds = new Set<string>();
+      Object.values(data.edges).forEach(e => {
+        if (e.source === id) connectedIds.add(e.target);
+        if (e.target === id) connectedIds.add(e.source);
+      });
+
+      connectedIds.forEach(parentId => {
+        const parentNode = newNodes[parentId];
+        if (parentNode && (parentNode.type === 'skill' || parentNode.type === 'goal') && parentNode.checked) {
+          const comboHealth = calculateComboHealth(parentId, newNodes);
+          if (comboHealth > healthReward) {
+            healthReward = comboHealth;
+          }
+        }
+      });
+
+      if (healthReward > 0) {
+        updateHealth(healthReward);
+      }
+    }
+
+    const newData = { ...data, nodes: newNodes };
+    setData(newData);
+    saveToDB(newData);
+  }, [data, saveToDB, updateHealth, calculateComboHealth]);
+
+  const toggleNodeHighlight = useCallback((id: string) => {
+    const node = data.nodes[id];
+    if (!node) return;
+
+    const newData = {
+      ...data,
+      nodes: {
+        ...data.nodes,
+        [id]: { ...node, highlighted: !node.highlighted },
+      },
+    };
+    setData(newData);
+    saveToDB(newData);
+  }, [data, saveToDB]);
+
+  // Daily reset
+  const performDailyReset = useCallback(async (currentHealth?: number, options?: { skipHealthDamage?: boolean }): Promise<boolean> => {
+    const skipHealthDamage = options?.skipHealthDamage ?? false;
+
+    // Re-read latest data from DB to prevent stale state issues
+    const db = getDb();
+    let latestData = data;
+    try {
+      const treeData = await db.getSkillTree() as unknown as SkillTreeData;
+      latestData = {
+        nodes: treeData.nodes || {},
+        edges: treeData.edges || {},
+        textBoxes: treeData.textBoxes || {},
+        resetCount: treeData.resetCount ?? 0,
+      };
+    } catch (error) {
+      console.error('Error reading latest data during reset:', error);
+    }
+
+    const currentResetCount = latestData.resetCount ?? 0;
+    const nextResetCount = currentResetCount + 1;
+
+    // Create snapshot
+    const compactNodes: Record<string, SkillNodeCompact> = {};
+    for (const [nodeId, node] of Object.entries(latestData.nodes)) {
+      compactNodes[nodeId] = compactNode(node);
+    }
+
+    const snapshot: Omit<SkillTreeSnapshot, 'id'> = {
+      resetCount: currentResetCount,
+      timestamp: new Date().toISOString(),
+      data: {
+        nodes: compactNodes,
+        edges: { ...latestData.edges },
+        textBoxes: latestData.textBoxes ? { ...latestData.textBoxes } : undefined,
+      },
+      health: currentHealth,
+      nodeCount: Object.keys(compactNodes).length,
+      edgeCount: Object.keys(latestData.edges).length,
+    };
+
+    const routineNodes = Object.values(latestData.nodes).filter(n => n.type === 'routine');
+    const habitNodes = Object.values(latestData.nodes).filter(n => n.type === 'habit');
+    const taskNodes = Object.values(latestData.nodes).filter(n => n.type === 'task');
+
+    if (routineNodes.length === 0 && habitNodes.length === 0 && taskNodes.length === 0) {
+      return true;
+    }
+
+    const newNodes = { ...latestData.nodes };
+    let healthPenalty = 0;
+    const uncheckedRoutines: string[] = [];
+    const uncheckedTasks: string[] = [];
+
+    // Reset routine nodes
+    routineNodes.forEach(node => {
+      const wasCheckedThisReset = node.lastResetCount === currentResetCount;
+
+      if (!wasCheckedThisReset && node.checked) {
+        newNodes[node.id] = { ...node, checked: false, streak: 0 };
+      } else if (!wasCheckedThisReset) {
+        let resetsSince = 1;
+        if (node.lastResetCount !== null && node.lastResetCount !== undefined) {
+          resetsSince = Math.max(0, nextResetCount - node.lastResetCount);
+        } else {
+          resetsSince = Math.max(0, (node.resetsSinceLastCompletion || 0) + 1);
+        }
+
+        if (!skipHealthDamage) {
+          const penalty = getDecayHealthPenalty(resetsSince);
+          healthPenalty += penalty;
+          uncheckedRoutines.push(node.label);
+        }
+
+        newNodes[node.id] = {
+          ...node,
+          checked: false,
+          streak: 0,
+          resetsSinceLastCompletion: resetsSince,
+        };
+      } else {
+        newNodes[node.id] = {
+          ...node,
+          checked: false,
+          resetsSinceLastCompletion: null,
+        };
+      }
+    });
+
+    // Reset habit nodes
+    habitNodes.forEach(node => {
+      const wasCheckedThisReset = node.lastResetCount === currentResetCount;
+
+      if (!wasCheckedThisReset) {
+        let resetsSince = 1;
+        if (node.lastResetCount !== null && node.lastResetCount !== undefined) {
+          resetsSince = Math.max(0, nextResetCount - node.lastResetCount);
+        } else {
+          resetsSince = Math.max(0, (node.resetsSinceLastCompletion || 0) + 1);
+        }
+        newNodes[node.id] = {
+          ...node,
+          checked: false,
+          checkedThisReset: false,
+          timesCheckedThisReset: 0,
+          resetsSinceLastCompletion: resetsSince,
+        };
+      } else {
+        newNodes[node.id] = {
+          ...node,
+          checked: false,
+          checkedThisReset: false,
+          timesCheckedThisReset: 0,
+          resetsSinceLastCompletion: null,
+        };
+      }
+    });
+
+    // Apply damage for unchecked task nodes
+    taskNodes.forEach(node => {
+      if (!node.checked) {
+        let resetsSince = 1;
+        if (node.lastResetCount !== null && node.lastResetCount !== undefined) {
+          resetsSince = Math.max(0, nextResetCount - node.lastResetCount);
+        } else {
+          resetsSince = Math.max(0, (node.resetsSinceLastCompletion || 0) + 1);
+        }
+
+        if (!skipHealthDamage) {
+          const penalty = getDecayHealthPenalty(resetsSince);
+          healthPenalty += penalty;
+          uncheckedTasks.push(node.label);
+        }
+
+        newNodes[node.id] = { ...node, resetsSinceLastCompletion: resetsSince };
+      }
+    });
+
+    // Reset skill nodes
+    const skillNodes = Object.values(newNodes).filter(n => n.type === 'skill');
+    skillNodes.forEach(skillNode => {
+      const connectedIds = new Set<string>();
+      Object.values(latestData.edges).forEach(e => {
+        if (e.source === skillNode.id) connectedIds.add(e.target);
+        if (e.target === skillNode.id) connectedIds.add(e.source);
+      });
+      const childNodes = Object.values(newNodes).filter(n =>
+        connectedIds.has(n.id) && (n.type === 'routine' || n.type === 'task' || n.type === 'habit')
+      );
+      const allChildrenChecked = childNodes.length > 0 && childNodes.every(child => child.checked);
+      if (skillNode.checked && !allChildrenChecked) {
+        newNodes[skillNode.id] = { ...skillNode, checked: false };
+      }
+    });
+
+    // Reset goal nodes
+    const goalNodes = Object.values(newNodes).filter(n => n.type === 'goal');
+    goalNodes.forEach(goalNode => {
+      const connectedIds = new Set<string>();
+      Object.values(latestData.edges).forEach(e => {
+        if (e.source === goalNode.id) connectedIds.add(e.target);
+        if (e.target === goalNode.id) connectedIds.add(e.source);
+      });
+      const childSkills = Object.values(newNodes).filter(n =>
+        connectedIds.has(n.id) && n.type === 'skill'
+      );
+      const allSkillsChecked = childSkills.length > 0 && childSkills.every(skill => skill.checked);
+      if (goalNode.checked && !allSkillsChecked) {
+        newNodes[goalNode.id] = { ...goalNode, checked: false };
+      }
+    });
+
+    // Clear all highlights
+    Object.keys(newNodes).forEach(nodeId => {
+      if (newNodes[nodeId].highlighted) {
+        newNodes[nodeId] = { ...newNodes[nodeId], highlighted: false };
+      }
+    });
+
+    const newData: SkillTreeData = {
+      nodes: newNodes,
+      edges: latestData.edges,
+      textBoxes: latestData.textBoxes,
+      resetCount: nextResetCount,
+    };
+
+    try {
+      // Save snapshot
+      await db.saveSnapshot({
+        resetCount: snapshot.resetCount,
+        timestamp: snapshot.timestamp,
+        data: snapshot.data,
+        health: snapshot.health,
+        nodeCount: snapshot.nodeCount,
+        edgeCount: snapshot.edgeCount,
+      });
+      await db.deleteOldSnapshots(MAX_SNAPSHOTS);
+
+      // Save tree data
+      await db.saveSkillTree(newData);
+
+      // Apply health penalty
+      if (healthPenalty > 0 && !skipHealthDamage) {
+        updateHealth(-healthPenalty);
+      }
+
+      setData(newData);
+
+      // Reload snapshots
+      const snapshotRows = await db.getSnapshots(MAX_SNAPSHOTS);
+      setSnapshots((snapshotRows as Record<string, unknown>[]).map(dbSnapshotToSnapshot));
+
+      // Show notification
+      const totalUncheckedTasks = uncheckedTasks.length;
+      const totalUncheckedRoutines = uncheckedRoutines.length;
+      const totalUnchecked = totalUncheckedTasks + totalUncheckedRoutines;
+
+      let message = `Reset #${nextResetCount} complete. ${routineNodes.length} routine${routineNodes.length !== 1 ? 's' : ''} and ${habitNodes.length} habit${habitNodes.length !== 1 ? 's' : ''} reset.`;
+
+      if (skipHealthDamage) {
+        message += ' (Health damage skipped)';
+      } else if (totalUnchecked > 0) {
+        message += ` You lost ${healthPenalty} health for `;
+        const parts: string[] = [];
+        if (totalUncheckedRoutines > 0) {
+          parts.push(`${totalUncheckedRoutines} unchecked routine${totalUncheckedRoutines !== 1 ? 's' : ''}`);
+        }
+        if (totalUncheckedTasks > 0) {
+          parts.push(`${totalUncheckedTasks} uncompleted task${totalUncheckedTasks !== 1 ? 's' : ''}`);
+        }
+        message += parts.join(' and ') + '.';
+      }
+
+      toast({
+        title: 'Reset Complete',
+        description: message,
+        variant: totalUnchecked > 0 && !skipHealthDamage ? 'destructive' : 'default',
+      });
+
+      return true;
+    } catch (error) {
+      console.error('Daily reset failed:', error);
+      toast({
+        title: 'Reset Failed',
+        description: 'Failed to save the reset. Please try again.',
+        variant: 'destructive',
+      });
+      return false;
+    }
+  }, [data, saveToDB, updateHealth, toast]);
+
+  const manualDailyReset = useCallback(async (): Promise<boolean> => {
+    return performDailyReset(currentUser?.health, { skipHealthDamage: false });
+  }, [performDailyReset, currentUser?.health]);
+
+  const manualDailyResetNoDamage = useCallback(async (): Promise<boolean> => {
+    return performDailyReset(currentUser?.health, { skipHealthDamage: true });
+  }, [performDailyReset, currentUser?.health]);
+
+  const resetAllDecay = useCallback(() => {
+    const newNodes = { ...data.nodes };
+    let nodesReset = 0;
+
+    Object.keys(newNodes).forEach(nodeId => {
+      const node = newNodes[nodeId];
+      if (node.type === 'task' || node.type === 'routine' || node.type === 'habit') {
+        newNodes[nodeId] = {
+          ...node,
+          resetsSinceLastCompletion: null,
+          daysSinceLastCompletion: null,
+        };
+        nodesReset++;
+      }
+    });
+
+    const newData = { ...data, nodes: newNodes };
+    setData(newData);
+    saveToDB(newData);
+
+    toast({
+      title: 'Decay Reset Complete',
+      description: `Reset decay on ${nodesReset} nodes.`,
+    });
+  }, [data, saveToDB, toast]);
+
+  const restoreSnapshot = useCallback((snapshot: SkillTreeSnapshot) => {
+    const expandedNodes: Record<string, SkillNode> = {};
+    for (const [nodeId, compactNodeData] of Object.entries(snapshot.data.nodes)) {
+      if ('totalTasks' in compactNodeData || 'completedTasks' in compactNodeData) {
+        expandedNodes[nodeId] = compactNodeData as unknown as SkillNode;
+      } else {
+        expandedNodes[nodeId] = expandNode(compactNodeData as SkillNodeCompact);
+      }
+    }
+
+    const restoredData: SkillTreeData = {
+      nodes: expandedNodes,
+      edges: snapshot.data.edges,
+      textBoxes: snapshot.data.textBoxes,
+      resetCount: snapshot.resetCount,
+    };
+
+    setData(restoredData);
+    saveToDB(restoredData);
+
+    if (snapshot.health !== undefined && currentUser?.health !== undefined) {
+      const healthDifference = snapshot.health - currentUser.health;
+      if (healthDifference !== 0) {
+        updateHealth(healthDifference);
+      }
+    }
+
+    toast({
+      title: 'Snapshot Restored',
+      description: `Skill tree restored to reset #${snapshot.resetCount} (${new Date(snapshot.timestamp).toLocaleString()}).${snapshot.health !== undefined ? ` Health restored to ${snapshot.health}.` : ''}`,
+    });
+  }, [saveToDB, toast, currentUser?.health, updateHealth]);
+
+  return (
+    <SkillTreeContext.Provider
+      value={{
+        nodes: data.nodes,
+        edges: data.edges,
+        textBoxes: data.textBoxes || {},
+        resetCount: data.resetCount ?? 0,
+        addNode,
+        updateNode,
+        updateNodes,
+        deleteNode,
+        deleteNodes,
+        addEdge,
+        deleteEdge,
+        toggleNodeCheck,
+        toggleNodeHighlight,
+        addTextBox,
+        updateTextBox,
+        deleteTextBox,
+        isLoading,
+        getIncomingEdges,
+        getOutgoingEdges,
+        pendingTasksAndRoutines,
+        saveToDb,
+        manualDailyReset,
+        manualDailyResetNoDamage,
+        resetAllDecay,
+        resetHistory: snapshots,
+        restoreSnapshot,
+      }}
+    >
+      {children}
+    </SkillTreeContext.Provider>
+  );
+}
+
+export function useSkillTree() {
+  const context = useContext(SkillTreeContext);
+  if (context === undefined) {
+    throw new Error('useSkillTree must be used within a SkillTreeProvider');
+  }
+  return context;
+}

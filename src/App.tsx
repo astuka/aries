@@ -1,0 +1,45 @@
+import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar';
+import { AppSidebar } from '@/components/dashboard/app-sidebar';
+import { TodosProvider } from '@/hooks/use-todos';
+import { UserProvider } from '@/hooks/use-user';
+import { ActivityLogProvider } from '@/hooks/use-activity-log';
+import { HealthZeroModal } from '@/components/dashboard/health-zero-modal';
+import { AutoPuntProvider } from '@/components/dashboard/auto-punt-provider';
+import { DailyNotesProvider } from '@/hooks/use-daily-notes';
+import { InboxProvider } from '@/hooks/use-inbox';
+import { SkillTreeProvider } from '@/hooks/use-skill-tree';
+import { Toaster } from '@/components/ui/toaster';
+import { DashboardPage } from '@/pages/dashboard';
+import { AuthGate } from '@/components/auth/auth-gate';
+
+export function App() {
+  return (
+    <>
+    <AuthGate>
+    <UserProvider>
+      <ActivityLogProvider>
+        <TodosProvider>
+          <DailyNotesProvider>
+            <InboxProvider>
+              <SkillTreeProvider>
+                <AutoPuntProvider />
+                <SidebarProvider>
+                  <div className="flex min-h-screen flex-col bg-background md:flex-row">
+                    <AppSidebar />
+                    <SidebarInset>
+                      <DashboardPage />
+                    </SidebarInset>
+                  </div>
+                  <HealthZeroModal />
+                </SidebarProvider>
+              </SkillTreeProvider>
+            </InboxProvider>
+          </DailyNotesProvider>
+        </TodosProvider>
+      </ActivityLogProvider>
+    </UserProvider>
+    </AuthGate>
+    <Toaster />
+    </>
+  );
+}

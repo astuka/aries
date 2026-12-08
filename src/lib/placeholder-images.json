@@ -1,0 +1,10 @@
+{
+  "placeholderImages": [
+    {
+      "id": "login-background",
+      "description": "A magical, empowering landscape with purple and pink hues.",
+      "imageUrl": "https://picsum.photos/seed/personasLogin/1920/1080",
+      "imageHint": "fantasy landscape"
+    }
+  ]
+}

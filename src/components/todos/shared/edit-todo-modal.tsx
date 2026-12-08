@@ -1,0 +1,231 @@
+
+import { useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
+import { useUser } from "@/hooks/use-user";
+
+import { useToast } from "@/hooks/use-toast";
+import { format } from "date-fns";
+import { Edit3, Edit } from "lucide-react";
+import type { Todo } from "@/lib/types";
+
+interface EditTodoModalProps {
+    todo: Todo;
+    onSave: (updates: Partial<Todo>) => void;
+    variant?: "default" | "icon";
+    iconVariant?: "edit" | "edit3";
+}
+
+export function EditTodoModal({ todo, onSave, variant = "icon", iconVariant = "edit3" }: EditTodoModalProps) {
+    const [open, setOpen] = useState(false);
+    const [title, setTitle] = useState(todo.title);
+    const [difficulty, setDifficulty] = useState(todo.difficulty || '');
+    const [priority, setPriority] = useState(todo.priority || '');
+    const [contextName, setContextName] = useState(todo.context || '');
+    const [dueDate, setDueDate] = useState<Date | undefined>(todo.dueDate ? new Date(todo.dueDate) : undefined);
+    const [recurrence, setRecurrence] = useState(todo.recurrence || 'none');
+    const [url, setUrl] = useState(todo.url || '');
+    const [description, setDescription] = useState(todo.description || '');
+    const { contexts, addContext } = useUser();
+    const { toast } = useToast();
+
+    const handleSave = () => {
+        if (title.trim() && difficulty && priority && dueDate) {
+
+
+            // Find the context object to get its ID
+            let targetContext = null;
+            if (contextName && contextName.trim()) {
+                targetContext = contexts.find(c => c.name.toLowerCase() === contextName.toLowerCase());
+                // If the context is new, add it
+                if (!targetContext) {
+                    addContext(contextName);
+                }
+            }
+
+            const updateData: Partial<Todo> = {
+                title,
+                difficulty: difficulty as Todo['difficulty'],
+                priority: priority as Todo['priority'],
+                context: contextName && contextName.trim() ? contextName : null,
+                dueDate: dueDate.toISOString(),
+                recurrence: recurrence as Todo['recurrence'],
+                url: url || null,
+                description: description || null,
+                contextId: targetContext ? targetContext.id : null,
+            };
+
+            onSave(updateData);
+            setOpen(false);
+
+            toast({
+                title: 'Todo Updated!',
+                description: `"${title}" has been updated.`
+            });
+        } else {
+            toast({
+                variant: 'destructive',
+                title: 'Incomplete!',
+                description: 'Please fill out Title, Difficulty, Priority, and Due Date.'
+            });
+        }
+    };
+
+
+
+    const contextOptions = [
+        { value: '', label: 'None' },
+        ...contexts.map(c => ({
+            value: c.name,
+            label: c.name,
+        }))
+    ];
+
+
+
+    const IconComponent = iconVariant === "edit3" ? Edit3 : Edit;
+
+    return (
+        <Dialog open={open} onOpenChange={setOpen} key={todo.id}>
+            <DialogTrigger asChild>
+                {variant === "icon" ? (
+                    <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-primary">
+                        <IconComponent className="h-4 w-4" />
+                    </Button>
+                ) : (
+                    <Button variant="outline">
+                        <IconComponent className="h-4 w-4 mr-2" />
+                        Edit
+                    </Button>
+                )}
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[425px] max-h-[90vh] flex flex-col">
+                <DialogHeader className="flex-shrink-0">
+                    <DialogTitle>Edit Todo</DialogTitle>
+                    <DialogDescription>
+                        Make changes to your todo. Click save when you're done.
+                    </DialogDescription>
+                </DialogHeader>
+                <div className="grid gap-4 py-4 overflow-y-auto flex-1 min-h-0">
+                    <div className="grid gap-2">
+                        <Label htmlFor="title">Title</Label>
+                        <Input
+                            id="title"
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                            placeholder="Enter todo title..."
+                        />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="grid gap-2">
+                            <Label htmlFor="difficulty">Difficulty</Label>
+                            <Select onValueChange={setDifficulty} value={difficulty}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Difficulty" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="easy">Easy</SelectItem>
+                                    <SelectItem value="medium">Medium</SelectItem>
+                                    <SelectItem value="hard">Hard</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="priority">Priority</Label>
+                            <Select onValueChange={setPriority} value={priority}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Priority" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="low">Low</SelectItem>
+                                    <SelectItem value="medium">Medium</SelectItem>
+                                    <SelectItem value="high">High</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    </div>
+
+                    <div className="grid gap-2">
+                        <Label htmlFor="context">Context (Optional)</Label>
+                        <Combobox
+                            options={contextOptions}
+                            placeholder="Select or create context..."
+                            value={contextName}
+                            onChange={setContextName}
+                        />
+                    </div>
+
+                    <div className="grid gap-2">
+                        <Label htmlFor="dueDate">Due Date</Label>
+                        <Input
+                            type="date"
+                            value={dueDate ? format(dueDate, 'yyyy-MM-dd') : ''}
+                            onChange={(e) => {
+                                const dateValue = e.target.value;
+                                if (dateValue) {
+                                    // Create date in local timezone to avoid timezone offset issues
+                                    const [year, month, day] = dateValue.split('-').map(Number);
+                                    setDueDate(new Date(year, month - 1, day));
+                                } else {
+                                    setDueDate(undefined);
+                                }
+                            }}
+                            className="w-full"
+                        />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="grid gap-2">
+                            <Label htmlFor="recurrence">Recurrence</Label>
+                            <Select onValueChange={(value) => setRecurrence(value as Todo['recurrence'] || 'none')} value={recurrence}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Recurrence" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="none">None</SelectItem>
+                                    <SelectItem value="daily">Daily</SelectItem>
+                                    <SelectItem value="weekly">Weekly</SelectItem>
+                                    <SelectItem value="monthly">Monthly</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="grid gap-2">
+                            <Label htmlFor="url">URL (Optional)</Label>
+                            <Input
+                                id="url"
+                                type="url"
+                                placeholder="https://example.com"
+                                value={url}
+                                onChange={(e) => setUrl(e.target.value)}
+                            />
+                        </div>
+                    </div>
+                    <div className="grid gap-2">
+                        <Label htmlFor="description">Description (Optional)</Label>
+                        <Textarea
+                            id="description"
+                            placeholder="Add additional context or details for this task..."
+                            value={description}
+                            onChange={(e) => setDescription(e.target.value)}
+                            rows={3}
+                            className="resize-none"
+                        />
+                    </div>
+                </div>
+                <DialogFooter className="flex-shrink-0 border-t pt-4">
+                    <Button variant="outline" onClick={() => setOpen(false)}>
+                        Cancel
+                    </Button>
+                    <Button onClick={handleSave}>
+                        Save changes
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+    );
+}
+
