@@ -1,7 +1,7 @@
 import { SkillTreeCanvas } from '@/components/skill-tree/skill-tree-canvas';
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
 import { TasksView } from '@/components/todos/tasks-view';
-import { LibraryView } from '@/components/library/library-view';
+import { LibraryView } from '@/views/library';
 import { useEffect, useState } from 'react';
 import { NAV_EVENT, readView, DEFAULT_VIEW, type AppView } from '@/lib/app-nav';
 import { FactoryView } from '@/views/factory';
@@ -18,7 +18,7 @@ function ViewBody({ view }: { view: AppView }) {
     case 'factory': return <FactoryView />;
     case 'deck': return <DeckView />;
     case 'schedule': return <ScheduleView />;
-    case 'library': return <div data-view="library" className="h-full w-full"><LibraryView /></div>;
+    case 'library': return <LibraryView />;
     case 'reviews': return <ReviewsView />;
     case 'skills': return <SkillTreeView />;
     case 'achievements': return <AchievementsView />;

@@ -1,0 +1,196 @@
+/* Library: a wooden bookcase, cloth-bound books, a reading desk and paper pages. All CSS art, no images. */
+
+.lib-root {
+  --wood-h: 26;
+  --wood-dark: hsl(24 38% 11%);
+  --wood-mid: hsl(26 42% 22%);
+  --wood-light: hsl(30 46% 34%);
+  --wood-hi: hsl(34 50% 44%);
+}
+
+/* Back panel of the case: dark vertical grain. */
+.lib-case-back {
+  background:
+    linear-gradient(90deg, hsl(0 0% 0% / 0.55), transparent 7%, transparent 93%, hsl(0 0% 0% / 0.55)),
+    repeating-linear-gradient(90deg, hsl(24 36% 10% / 0.0) 0px, hsl(24 36% 6% / 0.35) 3px, hsl(24 36% 10% / 0) 7px, hsl(26 40% 16% / 0.25) 19px, hsl(24 36% 10% / 0) 31px),
+    repeating-linear-gradient(90deg, hsl(22 34% 14%) 0px, hsl(25 38% 17%) 57px, hsl(22 34% 13%) 113px, hsl(27 40% 18%) 171px, hsl(22 34% 14%) 230px);
+}
+
+/* Side uprights of the case. */
+.lib-upright {
+  background:
+    linear-gradient(90deg, hsl(0 0% 0% / 0.35), transparent 30%, hsl(36 60% 70% / 0.10) 55%, transparent 70%, hsl(0 0% 0% / 0.45)),
+    repeating-linear-gradient(180deg, var(--wood-mid) 0px, var(--wood-light) 41px, var(--wood-mid) 97px, hsl(28 44% 27%) 140px, var(--wood-mid) 200px);
+  box-shadow: 0 0 18px hsl(0 0% 0% / 0.6);
+}
+
+/* A shelf plank: top surface (depth), front lip with grain, and the shadow it throws on the back panel. */
+.lib-plank-top {
+  height: 12px;
+  background: linear-gradient(180deg, hsl(26 40% 18%), hsl(30 44% 30%));
+  box-shadow: inset 0 3px 6px hsl(0 0% 0% / 0.45);
+}
+.lib-plank-front {
+  height: 22px;
+  background:
+    linear-gradient(180deg, hsl(38 60% 72% / 0.28) 0px, transparent 3px, transparent 70%, hsl(0 0% 0% / 0.35) 100%),
+    repeating-linear-gradient(92deg, hsl(28 44% 30%) 0px, hsl(32 48% 38%) 23px, hsl(27 42% 28%) 51px, hsl(31 46% 35%) 89px, hsl(28 44% 30%) 140px),
+    var(--wood-light);
+  box-shadow: 0 10px 18px -4px hsl(0 0% 0% / 0.75);
+}
+.lib-plate {
+  background: linear-gradient(180deg, hsl(42 66% 70%), hsl(40 58% 50%) 55%, hsl(36 55% 36%));
+  color: hsl(30 50% 12%);
+  box-shadow: 0 1px 0 hsl(44 80% 85% / 0.7) inset, 0 1px 2px hsl(0 0% 0% / 0.6);
+  text-shadow: 0 1px 0 hsl(44 80% 80% / 0.6);
+}
+
+/* Books */
+.lib-book {
+  position: relative;
+  flex: none;
+  transform-origin: 50% 100%;
+  transition: transform 220ms cubic-bezier(.2,.8,.2,1), filter 220ms ease, opacity 220ms ease;
+  cursor: grab;
+  border-radius: 2px 2px 1px 1px;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+.lib-book:hover { transform: translateY(-7px); }
+.lib-book:focus-visible { box-shadow: 0 0 0 2px hsl(var(--brass)); }
+.lib-book.is-hit { transform: translateY(-12px); filter: drop-shadow(0 0 7px hsl(var(--brass) / 0.9)); }
+.lib-book.is-dim { opacity: 0.35; filter: saturate(0.4) brightness(0.7); }
+.lib-book.is-gone { opacity: 0; transition: none; }
+.lib-spine {
+  box-shadow: inset 0 0 0 1px hsl(0 0% 0% / 0.25), 2px 0 3px -1px hsl(0 0% 0% / 0.55);
+  overflow: hidden;
+}
+.lib-spine::after { /* cloth weave */
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0.18; mix-blend-mode: overlay;
+  background: repeating-linear-gradient(0deg, hsl(0 0% 100% / 0.4) 0 1px, transparent 1px 3px), repeating-linear-gradient(90deg, hsl(0 0% 0% / 0.5) 0 1px, transparent 1px 3px);
+}
+.lib-spine-title {
+  writing-mode: vertical-rl;
+  font-family: var(--font-display);
+  letter-spacing: 0.05em;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-shadow: 0 -1px 0 hsl(0 0% 0% / 0.45);
+}
+.lib-band { position: absolute; left: 2px; right: 2px; height: 2px; opacity: 0.85; border-radius: 1px; }
+.lib-cover {
+  box-shadow: inset 4px 0 6px -2px hsl(0 0% 100% / 0.12), inset -1px 0 0 hsl(0 0% 0% / 0.4), 4px 4px 10px -2px hsl(0 0% 0% / 0.7);
+  border-radius: 2px 4px 4px 2px;
+  overflow: hidden;
+}
+.lib-cover::before { /* hinge groove */
+  content: ''; position: absolute; top: 0; bottom: 0; left: 8%; width: 3px;
+  background: linear-gradient(90deg, hsl(0 0% 0% / 0.35), hsl(0 0% 100% / 0.12));
+}
+.lib-cover-frame { position: absolute; inset: 9% 10% 9% 16%; border: 1px solid currentColor; opacity: 0.55; border-radius: 2px; }
+.lib-cover-frame::after { content: ''; position: absolute; inset: 3px; border: 1px solid currentColor; opacity: 0.6; }
+
+/* The reading desk strip at the bottom */
+.lib-desk {
+  background:
+    linear-gradient(180deg, hsl(36 60% 75% / 0.25) 0px, transparent 3px),
+    radial-gradient(ellipse at 50% 0%, hsl(40 80% 60% / 0.16), transparent 65%),
+    repeating-linear-gradient(178deg, hsl(18 46% 20%) 0px, hsl(20 50% 25%) 13px, hsl(17 44% 18%) 29px, hsl(21 50% 24%) 47px, hsl(18 46% 20%) 66px);
+  box-shadow: 0 -14px 30px -8px hsl(0 0% 0% / 0.8);
+  transition: box-shadow 200ms ease;
+}
+.lib-desk.is-target { box-shadow: 0 -14px 30px -8px hsl(0 0% 0% / 0.8), inset 0 0 0 2px hsl(var(--brass) / 0.8), inset 0 0 60px hsl(var(--brass) / 0.25); }
+.lib-desk-blotter {
+  background: linear-gradient(180deg, hsl(150 22% 20%), hsl(150 24% 15%));
+  box-shadow: inset 0 0 0 2px hsl(36 40% 30%), inset 0 0 18px hsl(0 0% 0% / 0.5), 0 2px 4px hsl(0 0% 0% / 0.6);
+}
+
+/* Lifted (dragged) book */
+.lib-drag {
+  position: fixed; left: 0; top: 0; z-index: 60; pointer-events: none;
+  will-change: transform, width;
+  filter: drop-shadow(0 28px 22px hsl(0 0% 0% / 0.6)) drop-shadow(0 6px 6px hsl(0 0% 0% / 0.5));
+}
+
+/* Reader */
+.lib-reader-bg {
+  background:
+    radial-gradient(ellipse at 50% 45%, hsl(36 50% 30% / 0.35), transparent 60%),
+    radial-gradient(ellipse at 50% 50%, hsl(24 30% 8% / 0.82), hsl(20 30% 4% / 0.95));
+}
+.lib-board { border-radius: 4px; box-shadow: 0 30px 60px -20px hsl(0 0% 0% / 0.9), 0 8px 16px hsl(0 0% 0% / 0.5); }
+.lib-page {
+  position: absolute; top: 0; height: 100%;
+  background: hsl(42 42% 90%);
+  color: hsl(var(--paper-ink));
+  overflow: hidden;
+}
+.lib-page.is-left { left: 0; border-radius: 3px 0 0 3px;
+  background: linear-gradient(90deg, hsl(40 36% 86%) 0%, hsl(42 42% 90%) 8%, hsl(42 42% 90%) 86%, hsl(38 32% 80%) 97%, hsl(34 26% 66%) 100%); }
+.lib-page.is-right { border-radius: 0 3px 3px 0;
+  background: linear-gradient(90deg, hsl(34 26% 66%) 0%, hsl(38 32% 80%) 3%, hsl(42 42% 90%) 14%, hsl(42 42% 90%) 92%, hsl(40 36% 86%) 100%); }
+.lib-page::after { /* paper tooth */
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0.25; mix-blend-mode: multiply;
+  background: radial-gradient(circle at 20% 30%, hsl(36 30% 70% / 0.25), transparent 40%), radial-gradient(circle at 80% 75%, hsl(30 30% 70% / 0.2), transparent 45%);
+}
+.lib-leaf { position: absolute; top: 0; height: 100%; transform-style: preserve-3d; transform-origin: 0% 50%; will-change: transform; }
+.lib-leaf-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; overflow: hidden; }
+.lib-leaf-face.is-back { transform: rotateY(180deg); }
+.lib-corner {
+  position: absolute; bottom: 0; width: 72px; height: 72px; z-index: 5; cursor: grab; touch-action: none;
+}
+.lib-corner::before {
+  content: ''; position: absolute; bottom: 0; width: 0; height: 0; transition: width 160ms ease, height 160ms ease;
+  box-shadow: -3px -3px 8px hsl(0 0% 0% / 0.25);
+}
+.lib-corner.is-right { right: 0; }
+.lib-corner.is-right::before { right: 0; background: linear-gradient(135deg, hsl(40 34% 82%) 0%, hsl(42 40% 92%) 48%, hsl(20 20% 10% / 0.0) 50%); }
+.lib-corner.is-left { left: 0; }
+.lib-corner.is-left::before { left: 0; background: linear-gradient(225deg, hsl(40 34% 82%) 0%, hsl(42 40% 92%) 48%, hsl(20 20% 10% / 0.0) 50%); box-shadow: 3px -3px 8px hsl(0 0% 0% / 0.25); }
+.lib-corner:hover::before { width: 34px; height: 34px; }
+.lib-ribbon {
+  position: absolute; top: -6px; width: 14px; z-index: 6; pointer-events: none;
+  background: linear-gradient(90deg, hsl(352 50% 26%), hsl(352 52% 40%) 45%, hsl(352 50% 30%));
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 9px), 0 100%);
+  box-shadow: 0 2px 3px hsl(0 0% 0% / 0.4);
+}
+.lib-stack { position: absolute; top: 4px; bottom: 4px;
+  background: repeating-linear-gradient(90deg, hsl(40 30% 84%) 0 1px, hsl(38 22% 70%) 1px 2px); }
+
+/* Book typography (also used to measure pages, so keep spacing in padding, not collapsing margins). */
+.book-prose { font-family: 'Alegreya', serif; font-size: 15.5px; line-height: 1.5; color: hsl(var(--paper-ink)); overflow-wrap: anywhere; }
+.book-prose .blk { padding-bottom: 0.7em; }
+.book-prose.is-flow > * + *, .book-prose .is-flow > * + * { margin-top: 0.75em; }
+.book-prose .blk.is-item { padding-bottom: 0.2em; }
+.book-prose .blk > :first-child { margin-top: 0; }
+.book-prose .blk > :last-child { margin-bottom: 0; }
+.book-prose .blk-title { font-family: var(--font-display); font-size: 1.75rem; line-height: 1.15; letter-spacing: 0.03em; padding-bottom: 0.25em; }
+.book-prose .blk-rule { height: 1px; margin: 0.2em 0 1em; background: linear-gradient(90deg, hsl(var(--paper-ink) / 0.5), transparent); }
+.book-prose h1, .book-prose h2, .book-prose h3, .book-prose h4 { font-family: var(--font-display); letter-spacing: 0.03em; line-height: 1.2; color: hsl(352 46% 28%); }
+.book-prose h1 { font-size: 1.45rem; padding-top: 0.3em; }
+.book-prose h2 { font-size: 1.22rem; padding-top: 0.25em; }
+.book-prose h3, .book-prose h4 { font-size: 1.05rem; }
+.book-prose p { text-align: justify; hyphens: auto; }
+.book-prose blockquote p, .book-prose li p, .book-prose td p { text-align: left; }
+.book-prose ul { list-style: disc; padding-left: 1.3em; }
+.book-prose ol { list-style: decimal; padding-left: 1.6em; }
+.book-prose li > ul, .book-prose li > ol { margin-top: 0.15em; }
+.book-prose a { color: hsl(352 50% 34%); text-decoration: underline; text-underline-offset: 2px; }
+.book-prose strong { font-weight: 700; }
+.book-prose code { font-family: ui-monospace, 'JetBrains Mono', monospace; font-size: 0.8em; background: hsl(38 30% 80% / 0.7); padding: 0.05em 0.3em; border-radius: 3px; }
+.book-prose pre { background: hsl(40 28% 82%); border-left: 3px solid hsl(352 40% 40% / 0.6); padding: 0.5em 0.7em; border-radius: 2px; white-space: pre-wrap; word-break: break-word; }
+.book-prose pre code { background: none; padding: 0; font-size: 12px; line-height: 1.45; }
+.book-prose blockquote { border-left: 2px solid hsl(var(--paper-ink) / 0.35); padding-left: 0.8em; font-style: italic; color: hsl(var(--paper-ink) / 0.8); }
+.book-prose table { border-collapse: collapse; font-size: 13px; display: block; overflow-x: auto; max-width: 100%; }
+.book-prose th, .book-prose td { border-bottom: 1px solid hsl(var(--paper-ink) / 0.25); padding: 0.2em 0.5em; text-align: left; vertical-align: top; }
+.book-prose th { font-family: var(--font-display); }
+.book-prose hr { border: 0; text-align: center; height: 1em; }
+.book-prose hr::after { content: '❦'; color: hsl(var(--paper-ink) / 0.5); }
+.book-prose img { max-height: 280px; max-width: 100%; }
+.book-prose mark, .book-prose .hl { background: hsl(48 90% 60% / 0.55); }
+.book-prose ul.contains-task-list { list-style: none; padding-left: 0.2em; }
+.book-prose input[type='checkbox'] { margin-right: 0.4em; accent-color: hsl(352 46% 40%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .lib-book, .lib-book:hover, .lib-book.is-hit { transition: none; transform: none; }
+}
