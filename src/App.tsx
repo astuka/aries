@@ -11,6 +11,7 @@ import { SkillTreeProvider } from '@/hooks/use-skill-tree';
 import { Toaster } from '@/components/ui/toaster';
 import { DashboardPage } from '@/pages/dashboard';
 import { AuthGate } from '@/components/auth/auth-gate';
+import { NoteLinksProvider } from '@/hooks/use-note-links';
 
 export function App() {
   return (
@@ -22,6 +23,7 @@ export function App() {
           <DailyNotesProvider>
             <InboxProvider>
               <SkillTreeProvider>
+              <NoteLinksProvider>
                 <AutoPuntProvider />
                 <SidebarProvider>
                   <div className="flex min-h-screen flex-col bg-background md:flex-row">
@@ -32,6 +34,7 @@ export function App() {
                   </div>
                   <HealthZeroModal />
                 </SidebarProvider>
+              </NoteLinksProvider>
               </SkillTreeProvider>
             </InboxProvider>
           </DailyNotesProvider>

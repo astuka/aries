@@ -4,6 +4,7 @@ import { TasksView } from '@/components/todos/tasks-view';
 import { LibraryView } from '@/components/library/library-view';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { NAV_EVENT } from '@/lib/app-nav';
 
 type View = 'tree' | 'tasks' | 'library';
 const VIEWS: { id: View; label: string }[] = [{ id: 'tree', label: 'Tree' }, { id: 'tasks', label: 'Tasks' }, { id: 'library', label: 'Library' }];
@@ -23,8 +24,17 @@ export function DashboardPage() {
   useEffect(() => {
     const url = new URL(window.location.href);
     if (view === 'tree') url.searchParams.delete('view'); else url.searchParams.set('view', view);
+    if (view !== 'library') url.searchParams.delete('note');
     window.history.replaceState(null, '', url);
   }, [view]);
+
+  // Other views ask to switch (e.g. a note chip on a todo opens the Library); back/forward too.
+  useEffect(() => {
+    const sync = () => setView(readView());
+    window.addEventListener(NAV_EVENT, sync);
+    window.addEventListener('popstate', sync);
+    return () => { window.removeEventListener(NAV_EVENT, sync); window.removeEventListener('popstate', sync); };
+  }, []);
 
   const getLeftOffset = () => {
     if (isMobile) return '0px';

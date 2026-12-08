@@ -78,3 +78,35 @@ export function subscribeToNotes(onChange: () => void): () => void {
     .subscribe();
   return () => { supabase.removeChannel(channel); };
 }
+
+// ---------- links ----------
+export type LinkTarget = 'todo' | 'node' | 'note' | 'url';
+export type NoteLink = { id: string; note_id: string; target_type: LinkTarget; target_id: string; note: { id: string; title: string; archived_at: string | null } | null };
+
+export async function listAllLinks(): Promise<NoteLink[]> {
+  const rows = check(
+    await supabase.from('note_links').select('id,note_id,target_type,target_id,note:notes(id,title,archived_at)'),
+    'load note links',
+  ) as unknown as NoteLink[];
+  return rows;
+}
+
+export async function addLink(noteId: string, targetType: LinkTarget, targetId: string) {
+  check(
+    await supabase.from('note_links').upsert({ note_id: noteId, target_type: targetType, target_id: targetId }, { onConflict: 'note_id,target_type,target_id', ignoreDuplicates: true }),
+    'add link',
+  );
+}
+
+export async function removeLink(id: string) {
+  check(await supabase.from('note_links').delete().eq('id', id), 'remove link');
+}
+
+export function subscribeToLinks(onChange: () => void): () => void {
+  const channel = supabase
+    .channel(`sync:note_links:${crypto.randomUUID().slice(0, 6)}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'note_links' }, () => onChange())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'notes' }, () => onChange())
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
+}

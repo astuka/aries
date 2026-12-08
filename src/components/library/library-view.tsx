@@ -8,6 +8,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { NAV_EVENT, currentParam } from '@/lib/app-nav';
+import { NoteLinksPanel } from './note-links-panel';
 import {
   NOTE_KINDS, createNote, deleteNote, getNote, listTags, parseTags, saveNote, searchLibrary, subscribeToNotes,
   type LibraryHit, type LibraryNote, type NoteKind,
@@ -56,8 +58,20 @@ export function LibraryView() {
 
   const open = async (id: string) => {
     setEditing(false);
-    setSelected(await getNote(id));
+    try { setSelected(await getNote(id)); } catch { toast({ variant: 'destructive', title: 'Note not found' }); }
+    const url = new URL(window.location.href);
+    url.searchParams.set('note', id);
+    window.history.replaceState(null, '', url);
   };
+
+  // ?note=<id> opens that note (links from tasks / tree nodes navigate here).
+  useEffect(() => {
+    const fromUrl = () => { const id = currentParam('note'); if (id && id !== selectedId.current) open(id); };
+    fromUrl();
+    window.addEventListener(NAV_EVENT, fromUrl);
+    return () => window.removeEventListener(NAV_EVENT, fromUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const startEdit = (n: LibraryNote | null) => {
     setDraft(n ? { title: n.title, body: n.body, kind: n.kind, tags: n.tags.join(', ') } : { title: '', body: '', kind: 'note', tags: '' });
@@ -202,6 +216,7 @@ export function LibraryView() {
             <div className="library-markdown space-y-3 text-sm leading-relaxed text-slate-200">
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.body || '*Empty note.*'}</ReactMarkdown>
             </div>
+            <NoteLinksPanel noteId={selected.id} />
           </article>
         ) : (
           <div className="flex h-full items-center justify-center text-sm text-slate-500">Pick a note, or + to write one.</div>

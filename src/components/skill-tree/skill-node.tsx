@@ -4,6 +4,9 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import type { SkillNodeType, SkillNodeStatus } from '@/lib/types';
 import { STATUS_STYLE } from '@/lib/node-status';
+import { useLinkedNotes } from '@/hooks/use-note-links';
+import { openNote } from '@/lib/app-nav';
+import { FileText } from 'lucide-react';
 import { Check, Plus, Link } from 'lucide-react';
 
 interface SkillNodeProps {
@@ -102,6 +105,7 @@ export function SkillNodeComponent({
     // Get decay color for routine/task nodes (visual indicator of increasing health loss)
     const decayColorClass = (isRoutine || isTask) && !checked && !status ? getDecayColor(resetsSince) : '';
     const statusStyle = status ? STATUS_STYLE[status] : null;
+    const linkedNotes = useLinkedNotes('node', id);
 
     if (type === 'goal') {
         typeClasses = checked
@@ -187,6 +191,22 @@ export function SkillNodeComponent({
                 </div>
             )}
             
+            {/* Notes badge - linked Library notes; click opens the first one */}
+            {linkedNotes.length > 0 && (
+                <button
+                    type="button"
+                    title={linkedNotes.map((n) => n.title).join('\n')}
+                    aria-label={`Open note: ${linkedNotes[0].title}`}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onClick={(e) => { e.stopPropagation(); openNote(linkedNotes[0].id); }}
+                    className="absolute z-20 flex items-center justify-center rounded-full border border-amber-300 bg-amber-500 shadow-[0_0_6px_rgba(245,158,11,0.6)]"
+                    style={{ width: size > 40 ? 16 : 12, height: size > 40 ? 16 : 12, left: size > 40 ? -4 : -2, top: size > 40 ? -4 : -2 }}
+                >
+                    <FileText className={cn('text-white', size > 40 ? 'h-2.5 w-2.5' : 'h-2 w-2')} />
+                </button>
+            )}
+
             {/* Main Node Circle */}
             <div className={cn(
                 baseClasses, 

@@ -22,6 +22,9 @@ import { format } from 'date-fns';
 import { calculateTodoStreak, getStreakDisplayText, getStreakColorClass } from '@/lib/streak-utils';
 import type { Todo } from '@/lib/types';
 import { hasDueTime, recurrenceLabel } from '@/lib/recurrence';
+import { useLinkedNotes } from '@/hooks/use-note-links';
+import { openNote } from '@/lib/app-nav';
+import { FileText } from 'lucide-react';
 import { EditTodoModal } from './edit-todo-modal';
 import { useTodos } from '@/hooks/use-todos';
 
@@ -44,6 +47,7 @@ export function TodoItem({
     showDate = true,
     dateLabel
 }: TodoItemProps) {
+    const linkedNotes = useLinkedNotes('todo', todo.id);
 
     const { activityLogs } = useActivityLog();
     const { updateTodo } = useTodos();
@@ -128,6 +132,17 @@ export function TodoItem({
                             </div>
                         )}
                     </div>
+                    {linkedNotes.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                            {linkedNotes.map((n) => (
+                                <button key={n.linkId} type="button" title="Open in Library"
+                                    onClick={(e) => { e.stopPropagation(); openNote(n.id); }}
+                                    className="inline-flex max-w-[16rem] items-center gap-1 rounded border border-slate-700 px-1.5 py-0.5 text-xs text-sky-300 hover:bg-slate-800">
+                                    <FileText className="h-3 w-3 shrink-0" /><span className="truncate">{n.title}</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     {isDescriptionExpanded && (
                         <div className="mt-3 p-3 bg-muted/50 rounded-md border-l-4 border-primary/20">
                             {todo.description && todo.description.trim().length > 0 && (
