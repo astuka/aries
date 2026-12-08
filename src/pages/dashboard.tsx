@@ -1,15 +1,16 @@
 import { SkillTreeCanvas } from '@/components/skill-tree/skill-tree-canvas';
 import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
 import { TasksView } from '@/components/todos/tasks-view';
+import { LibraryView } from '@/components/library/library-view';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 
-type View = 'tree' | 'tasks';
-const VIEWS: { id: View; label: string }[] = [{ id: 'tree', label: 'Tree' }, { id: 'tasks', label: 'Tasks' }];
+type View = 'tree' | 'tasks' | 'library';
+const VIEWS: { id: View; label: string }[] = [{ id: 'tree', label: 'Tree' }, { id: 'tasks', label: 'Tasks' }, { id: 'library', label: 'Library' }];
 
 function readView(): View {
   const v = new URLSearchParams(window.location.search).get('view');
-  return v === 'tasks' ? 'tasks' : 'tree';
+  return v === 'tasks' || v === 'library' ? v : 'tree';
 }
 
 const MOBILE_HEADER_HEIGHT = '3.5rem';
@@ -50,7 +51,7 @@ export function DashboardPage() {
           transition: 'left 200ms ease-linear',
         }}
       >
-        {view === 'tree' ? <SkillTreeCanvas /> : <TasksView />}
+        {view === 'tree' ? <SkillTreeCanvas /> : view === 'tasks' ? <TasksView /> : <LibraryView />}
         <div className="absolute left-1/2 top-4 z-40 flex -translate-x-1/2 gap-1 rounded-lg border border-slate-700 bg-slate-900/90 p-1">
           {VIEWS.map((v) => (
             <button

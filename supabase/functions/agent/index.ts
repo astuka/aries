@@ -73,7 +73,10 @@ async function handleRpc(ctx: Ctx, msg: RpcMessage) {
         instructions:
           'Aries is a gamified productivity app: a skill tree of nodes (goal at the center, skills as branches, ' +
           'tasks/routines/habits as leaves), plus a todo planner and an inbox. Start with get_overview or get_tree. ' +
-          'Prefer add_inbox_item for ideas the user has not committed to; add nodes directly when asked.',
+          'Prefer add_inbox_item for ideas the user has not committed to; add nodes directly when asked. ' +
+          'The Library holds his private notes, docs, references, agent skills and logs: call search_library before ' +
+          'asking him something or writing a procedure from scratch, and save durable facts with add_note (tagged). ' +
+          'Use search_todos to find a todo by meaning.',
       });
     }
     case 'ping':

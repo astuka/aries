@@ -287,9 +287,236 @@ const READ = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
+
+// ---------- library (notes) ----------
+const NOTE_KINDS = ['note', 'doc', 'reference', 'skill', 'log'] as const;
+const LINK_TYPES = ['todo', 'node', 'note', 'url'] as const;
+const NOTE_COLS = 'id,slug,title,body,kind,tags,context,visibility,source,pinned,archived_at,created_at,updated_at,updated_by,version';
+
+function tags(args: Record<string, unknown>, key = 'tags') {
+  const v = args[key];
+  if (v === undefined || v === null) return undefined;
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : null;
+  if (!list) throw new ToolError(`"${key}" must be a list of strings (or comma-separated)`);
+  const out = [...new Set(list.map((t) => String(t).trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean))];
+  if (out.length > 30 || out.some((t) => t.length > 40)) throw new ToolError(`"${key}": at most 30 tags of 40 characters`);
+  return out;
+}
+
+function slugify(text: string) {
+  return text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'note';
+}
+
+function noteOut(row: Record<string, unknown>, full = true) {
+  return {
+    id: row.id, slug: row.slug ?? null, title: row.title, kind: row.kind,
+    tags: row.tags ?? [], ...(row.context ? { context: row.context } : {}),
+    visibility: row.visibility, ...(row.pinned ? { pinned: true } : {}), ...(row.archived_at ? { archived: true } : {}),
+    version: row.version, updated_at: row.updated_at, ...(row.updated_by ? { updated_by: row.updated_by } : {}),
+    ...(row.source ? { source: row.source } : {}),
+    ...(full ? { body: row.body } : {}),
+  };
+}
+
+/** A note by uuid or slug, owned by the caller. */
+async function findNote(ctx: Ctx, ref: string) {
+  const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref);
+  const rows = check(await ctx.db.from('notes').select(NOTE_COLS).eq('user_id', ctx.userId).eq(isId ? 'id' : 'slug', isId ? ref : ref.toLowerCase()).limit(1)) as Record<string, unknown>[];
+  if (!rows.length) throw new ToolError(`No note "${ref}". Use search_library to find notes.`);
+  return rows[0];
+}
+
+async function uniqueSlug(ctx: Ctx, base: string) {
+  const rows = check(await ctx.db.from('notes').select('slug').eq('user_id', ctx.userId).like('slug', `${base}%`)) as { slug: string }[];
+  const taken = new Set(rows.map((r) => r.slug));
+  if (!taken.has(base)) return base;
+  for (let i = 2; i < 1000; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+  throw new ToolError('Could not find a free slug');
+}
+
 // ---------- tools ----------
 
 export const TOOLS: Tool[] = [
+  {
+    name: 'search_library',
+    title: 'Search the Library',
+    description: 'Search Jacob\'s Library (his private notes, docs, references, agent skills and logs) by meaning: ranked full-text search over title, tags, slug and body, tolerant of small typos. Search here FIRST before asking him something or inventing a procedure. Empty query lists recent notes. Returns ids, slugs, titles and a snippet; read one with get_note.',
+    inputSchema: obj({
+      query: S.str('Words to look for (websearch syntax: "exact phrase", -exclude, or)'),
+      kind: S.enum(NOTE_KINDS, 'Only this shelf'),
+      tags: { type: 'array', items: { type: 'string' }, description: 'Only notes with ALL of these tags' },
+      include_archived: S.bool('Also search archived notes'),
+      limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Max results (default 15)' },
+    }),
+    annotations: READ,
+    async run(ctx, args) {
+      const rows = check(await ctx.db.rpc('search_notes', {
+        q: str(args, 'query', { max: 500 }) ?? '', p_kind: oneOf(args, 'kind', NOTE_KINDS) ?? null,
+        p_tags: tags(args) ?? null, p_include_archived: args.include_archived === true,
+        p_limit: typeof args.limit === 'number' ? args.limit : 15, p_user_id: ctx.userId,
+      })) as Record<string, unknown>[];
+      return { results: rows.map((r) => ({ ...noteOut(r, false), snippet: r.snippet })) };
+    },
+  },
+  {
+    name: 'get_note',
+    title: 'Read a note',
+    description: 'Full note by id or slug: markdown body, tags, version, plus its links (todos, tree nodes, other notes, URLs) and backlinks from other notes.',
+    inputSchema: obj({ note: S.str('Note id or slug') }, ['note']),
+    annotations: READ,
+    async run(ctx, args) {
+      const n = await findNote(ctx, str(args, 'note', { required: true })!);
+      const links = check(await ctx.db.from('note_links').select('target_type,target_id').eq('user_id', ctx.userId).eq('note_id', n.id)) as Record<string, unknown>[];
+      const back = check(await ctx.db.from('note_links').select('note_id').eq('user_id', ctx.userId).eq('target_type', 'note').eq('target_id', n.id)) as { note_id: string }[];
+      return { ...noteOut(n), links, backlinks: back.map((b) => b.note_id) };
+    },
+  },
+  {
+    name: 'add_note',
+    title: 'Add a note',
+    description: 'Save a note to the Library. kind: note (default; facts, decisions), doc (longer brief), reference (links, specs, lookups), skill (an agent procedure), log (dated record; use update_note append to extend). Give it tags so it can be found, and a short slug when other notes or agents will refer to it. Private by default.',
+    inputSchema: obj({
+      title: S.str('Title'),
+      body: S.str('Markdown body'),
+      kind: S.enum(NOTE_KINDS, 'Shelf (default note)'),
+      tags: { type: 'array', items: { type: 'string' }, description: 'Tags (lowercase, hyphenated)' },
+      slug: S.str('Stable handle, e.g. api-keys-expiry (default: from the title)'),
+      context: S.str('Context, like todo contexts (Home, Work, ...)'),
+      source: S.str('Where it came from (a URL, file path, or who said it)'),
+      pinned: S.bool('Pin to the top of the Library'),
+      links: { type: 'array', items: { type: 'object', properties: { type: { type: 'string', enum: LINK_TYPES }, id: { type: 'string' } }, required: ['type', 'id'] }, description: 'Things this note is about: todo ids, tree node ids, note ids, URLs' },
+    }, ['title']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const title = str(args, 'title', { required: true, max: 300 })!;
+      const wanted = str(args, 'slug', { max: 100 });
+      if (wanted && !/^[a-z0-9][a-z0-9-]{0,99}$/.test(wanted)) throw new ToolError('"slug" must be lowercase letters, digits and hyphens');
+      const slug = wanted ?? await uniqueSlug(ctx, slugify(title));
+      const row = {
+        user_id: ctx.userId, title, body: str(args, 'body', { max: 200000 }) ?? '', slug,
+        kind: oneOf(args, 'kind', NOTE_KINDS) ?? 'note', tags: tags(args) ?? [], context: str(args, 'context', { max: 60 }) ?? null,
+        source: str(args, 'source', { max: 500 }) ?? `agent:${ctx.agentName}`, pinned: args.pinned === true,
+        updated_by: `agent:${ctx.agentName}`,
+      };
+      const res = await ctx.db.from('notes').insert(row).select(NOTE_COLS).single();
+      if (res.error?.code === '23505') throw new ToolError(`Slug "${slug}" is taken. Pick another or update that note.`);
+      const n = check(res) as Record<string, unknown>;
+      const links = Array.isArray(args.links) ? args.links as { type: string; id: string }[] : [];
+      for (const l of links) {
+        if (!LINK_TYPES.includes(l.type as typeof LINK_TYPES[number]) || !l.id) throw new ToolError('Each link needs type (todo|node|note|url) and id');
+        check(await ctx.db.from('note_links').upsert({ user_id: ctx.userId, note_id: n.id, target_type: l.type, target_id: String(l.id).slice(0, 2000) }, { onConflict: 'note_id,target_type,target_id', ignoreDuplicates: true }));
+      }
+      return noteOut(n);
+    },
+  },
+  {
+    name: 'update_note',
+    title: 'Edit a note',
+    description: 'Change a note. Pass expected_version (from get_note) so you never overwrite a newer edit; the call fails if it changed. Every edit to title/body/tags keeps the old copy (note_history). append adds text to the end of the body (good for logs). archived hides it from default searches.',
+    inputSchema: obj({
+      note: S.str('Note id or slug'),
+      expected_version: { type: 'integer', description: 'Version you read; refuses if the note has moved on' },
+      title: S.str('New title'),
+      body: S.str('Replace the body'),
+      append: S.str('Text to append to the body (on a new line)'),
+      kind: S.enum(NOTE_KINDS, 'Move to another shelf'),
+      tags: { type: 'array', items: { type: 'string' }, description: 'Replace the tags' },
+      slug: S.str('New slug'),
+      context: S.str('Context; empty string clears it'),
+      visibility: S.enum(['private', 'public'], 'public = may later appear on jacob-robinson.com (nothing publishes yet)'),
+      pinned: S.bool('Pin / unpin'),
+      archived: S.bool('Archive / unarchive'),
+    }, ['note']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const n = await findNote(ctx, str(args, 'note', { required: true })!);
+      if (typeof args.expected_version === 'number' && args.expected_version !== n.version) {
+        throw new ToolError(`Note is at version ${n.version}, not ${args.expected_version}. Re-read it with get_note and merge.`);
+      }
+      if (args.body !== undefined && args.append !== undefined) throw new ToolError('Use body or append, not both.');
+      const patch: Record<string, unknown> = { updated_by: `agent:${ctx.agentName}` };
+      const t = str(args, 'title', { max: 300 }); if (t) patch.title = t;
+      if (typeof args.body === 'string') patch.body = str(args, 'body', { max: 200000 }) ?? '';
+      const ap = str(args, 'append', { max: 50000 }); if (ap) patch.body = `${String(n.body ?? '').replace(/\s+$/, '')}\n${ap}`;
+      const k = oneOf(args, 'kind', NOTE_KINDS); if (k) patch.kind = k;
+      const tg = tags(args); if (tg) patch.tags = tg;
+      const sl = str(args, 'slug', { max: 100 }); if (sl) { if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(sl)) throw new ToolError('Bad slug'); patch.slug = sl; }
+      if (args.context === '') patch.context = null; else { const c = str(args, 'context', { max: 60 }); if (c) patch.context = c; }
+      const vis = oneOf(args, 'visibility', ['private', 'public'] as const); if (vis) patch.visibility = vis;
+      if (typeof args.pinned === 'boolean') patch.pinned = args.pinned;
+      if (typeof args.archived === 'boolean') patch.archived_at = args.archived ? new Date().toISOString() : null;
+      if (Object.keys(patch).length === 1) throw new ToolError('Nothing to change.');
+      // Compare-and-swap on version so two writers can't silently clobber each other.
+      const res = await ctx.db.from('notes').update(patch).eq('user_id', ctx.userId).eq('id', n.id).eq('version', n.version).select(NOTE_COLS);
+      if (res.error?.code === '23505') throw new ToolError('That slug is taken.');
+      const rows = check(res) as Record<string, unknown>[];
+      if (!rows.length) throw new ToolError('The note changed while you were editing. Re-read it and try again.');
+      return noteOut(rows[0]);
+    },
+  },
+  {
+    name: 'note_history',
+    title: 'Note history',
+    description: 'Earlier versions of a note (newest first), to see what changed or restore text with update_note.',
+    inputSchema: obj({ note: S.str('Note id or slug'), include_bodies: S.bool('Include full old bodies (default: first 300 characters)') }, ['note']),
+    annotations: READ,
+    async run(ctx, args) {
+      const n = await findNote(ctx, str(args, 'note', { required: true })!);
+      const rows = check(await ctx.db.from('note_revisions').select('version,title,body,tags,edited_by,edited_at').eq('user_id', ctx.userId).eq('note_id', n.id).order('version', { ascending: false }).limit(50)) as Record<string, unknown>[];
+      return { current_version: n.version, revisions: rows.map((r) => ({ ...r, body: args.include_bodies === true ? r.body : String(r.body).slice(0, 300) })) };
+    },
+  },
+  {
+    name: 'link_note',
+    title: 'Link a note',
+    description: 'Connect a note to a todo, a tree node, another note or a URL (or remove that link with remove=true). Links show up in get_note on both sides.',
+    inputSchema: obj({
+      note: S.str('Note id or slug'),
+      target_type: S.enum(LINK_TYPES, 'What to link to'),
+      target_id: S.str('Todo id, node id, note id/slug, or URL'),
+      remove: S.bool('Remove the link instead'),
+    }, ['note', 'target_type', 'target_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const n = await findNote(ctx, str(args, 'note', { required: true })!);
+      const type = oneOf(args, 'target_type', LINK_TYPES, true)!;
+      let target = str(args, 'target_id', { required: true, max: 2000 })!;
+      if (type === 'note') target = String((await findNote(ctx, target)).id);
+      if (args.remove === true) {
+        check(await ctx.db.from('note_links').delete().eq('user_id', ctx.userId).eq('note_id', n.id).eq('target_type', type).eq('target_id', target));
+        return { removed: true };
+      }
+      check(await ctx.db.from('note_links').upsert({ user_id: ctx.userId, note_id: n.id, target_type: type, target_id: target }, { onConflict: 'note_id,target_type,target_id', ignoreDuplicates: true }));
+      return { linked: { note: n.id, target_type: type, target_id: target } };
+    },
+  },
+  {
+    name: 'list_tags',
+    title: 'List Library tags',
+    description: 'Every tag in the Library with how many notes use it, most used first. Use existing tags instead of inventing near-duplicates.',
+    inputSchema: obj({}),
+    annotations: READ,
+    async run(ctx) {
+      const rows = check(await ctx.db.from('notes').select('tags,kind').eq('user_id', ctx.userId).is('archived_at', null)) as { tags: string[]; kind: string }[];
+      const count: Record<string, number> = {}, kinds: Record<string, number> = {};
+      for (const r of rows) { kinds[r.kind] = (kinds[r.kind] ?? 0) + 1; for (const t of r.tags ?? []) count[t] = (count[t] ?? 0) + 1; }
+      return { notes: rows.length, kinds, tags: Object.entries(count).sort((a, b) => b[1] - a[1]).map(([tag, n]) => ({ tag, notes: n })) };
+    },
+  },
+  {
+    name: 'search_todos',
+    title: 'Search todos',
+    description: 'Find todos by meaning (ranked full-text over title, description and context; small typos OK) instead of listing them all.',
+    inputSchema: obj({ query: S.str('Words to look for'), include_completed: S.bool('Also search completed todos'), limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['query']),
+    annotations: READ,
+    async run(ctx, args) {
+      const rows = check(await ctx.db.rpc('search_todos', {
+        q: str(args, 'query', { required: true, max: 500 }), p_include_completed: args.include_completed === true,
+        p_limit: typeof args.limit === 'number' ? args.limit : 20, p_user_id: ctx.userId,
+      })) as Record<string, unknown>[];
+      return { results: rows.map((r) => ({ id: r.id, title: r.title, ...(r.due_date ? { due: isoToLocal(String(r.due_date)) } : {}), ...(r.context ? { context: r.context } : {}), ...(r.completed ? { completed: true } : {}), ...(r.description ? { description: String(r.description).slice(0, 300) } : {}) })) };
+    },
+  },
   {
     name: 'get_overview',
     title: 'Overview',

@@ -85,7 +85,8 @@ function parseArgs(argv) {
     const [k, inline] = a.slice(2).split(/=(.*)/s);
     const raw = inline !== undefined ? inline : (argv[i + 1] === undefined || argv[i + 1].startsWith('--') ? 'true' : argv[++i]);
     if (raw === 'true' || raw === 'false') args[k] = raw === 'true';
-    else if (/^-?\d+$/.test(raw) && k === 'limit') args[k] = Number(raw);
+    else if (/^-?\d+$/.test(raw) && (k === 'limit' || k === 'expected_version')) args[k] = Number(raw);
+    else if (/^[\[{]/.test(raw)) { try { args[k] = JSON.parse(raw); } catch { args[k] = raw; } } // e.g. --links '[{"type":"todo","id":"..."}]'
     else args[k] = raw;
   }
   return args;
