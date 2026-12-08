@@ -4,7 +4,7 @@ import { useToast } from './use-toast';
 import { useActivityLog } from './use-activity-log';
 import { REWARD_CONFIG, REFUND_CONFIG } from '@/lib/constants';
 import { addDays, format } from 'date-fns';
-import { nextDueDate as nextDue } from '@/lib/recurrence';
+import { nextDueDate as nextDue, isRepeatable, isScheduledRecurrence } from '@/lib/recurrence';
 import { calculateTodoStreak, calculateStreakGoldBonus, calculateStreakHealthPenalty, calculatePuntBreakBonus } from '@/lib/streak-utils';
 import type { Todo } from '@/lib/types';
 
@@ -14,7 +14,57 @@ export function useTodoActions() {
     const { toast } = useToast();
     const { logActivity, activityLogs } = useActivityLog();
 
+    /** Repeatable todo ('Fun' cards, habits-as-todos): +1 play, completed_at = now, never closes.
+     *  Pays the difficulty's base gold (no streaks). Returns the gold paid so the caller can undo. */
+    const playRepeatable = (todo: Todo, opts: { quiet?: boolean; atomic?: boolean } = {}): number => {
+        const now = new Date().toISOString();
+        const times = (todo.timesCompleted ?? 0) + 1;
+        updateTodo(todo.id, { timesCompleted: times, completedAt: now, completed: false, atomicCompleted: false });
+        const gold = !opts.atomic && todo.difficulty ? REWARD_CONFIG.gold_count[todo.difficulty] : 0;
+        if (gold) updateGold(gold);
+        logActivity({
+            type: 'todo',
+            action: 'completed',
+            timestamp: now,
+            goldChange: gold,
+            xpChange: 0,
+            skillId: null,
+            difficulty: todo.difficulty ?? null,
+            metadata: { todoTitle: todo.title, todoId: todo.id, completionCount: times, ...(opts.atomic ? { atomicCompletion: true } : {}) },
+        });
+        if (!opts.quiet) {
+            toast({
+                title: 'Played again!',
+                description: `"${todo.title}" done ${times} time${times === 1 ? '' : 's'}${gold ? `. +${gold} Gold` : ''}.`,
+            });
+        }
+        return gold;
+    };
+
+    /** Undo one play of a repeatable todo (refunds the gold it paid). */
+    const unplayRepeatable = (todo: Todo, previousCompletedAt: string | null, goldPaid: number) => {
+        const times = Math.max(0, (todo.timesCompleted ?? 1) - 1);
+        updateTodo(todo.id, { timesCompleted: times, completedAt: previousCompletedAt });
+        if (goldPaid) updateGold(-goldPaid);
+        logActivity({
+            type: 'todo',
+            action: 'completed',
+            timestamp: new Date().toISOString(),
+            goldChange: -goldPaid,
+            xpChange: 0,
+            skillId: null,
+            difficulty: todo.difficulty ?? null,
+            metadata: { todoTitle: todo.title, todoId: todo.id, completionCount: times },
+        });
+    };
+
     const handleCheckChange = (todo: Todo) => {
+        // Repeatable: every check is one more play; it never becomes "completed".
+        if (isRepeatable(todo.recurrence)) {
+            playRepeatable(todo);
+            return;
+        }
+
         // Prevent regular completion if task is atomically completed
         if (todo.atomicCompleted) {
             toast({
@@ -45,7 +95,7 @@ export function useTodoActions() {
             // Calculate total gold that was awarded (same as completion)
             const totalGoldAwarded = goldAmount + puntBreakBonus;
             
-            updateTodo(todo.id, { completed: false });
+            updateTodo(todo.id, { completed: false, completedAt: null });
 
             // Remove Gold (including streak bonuses, same as what was awarded)
             updateGold(-totalGoldAwarded);
@@ -91,11 +141,12 @@ export function useTodoActions() {
                 };
             }
 
-            if (todo.recurrence && todo.recurrence !== 'none') {
-                const currentDate = new Date(todo.dueDate!);
+            if (isScheduledRecurrence(todo.recurrence) && todo.dueDate) {
+                const currentDate = new Date(todo.dueDate);
                 const nextDueDate = nextDue(currentDate, todo.recurrence);
                 updateTodo(todo.id, {
                     dueDate: nextDueDate.toISOString(),
+                    completedAt: new Date().toISOString(),
                     ...contextUpdate
                 });
                 toast({
@@ -105,6 +156,7 @@ export function useTodoActions() {
             } else {
                 updateTodo(todo.id, {
                     completed: true,
+                    completedAt: new Date().toISOString(),
                     ...contextUpdate
                 });
                 toast({
@@ -281,6 +333,10 @@ export function useTodoActions() {
     };
 
     const handleAtomicCompletion = (todo: Todo) => {
+        if (isRepeatable(todo.recurrence)) {
+            playRepeatable(todo, { atomic: true });
+            return;
+        }
         if (!todo.difficulty) {
             toast({ variant: "destructive", title: "Cannot complete task", description: "Task is missing a difficulty." });
             return;
@@ -290,7 +346,7 @@ export function useTodoActions() {
             // Undoing atomic completion
             let undoUpdate: Partial<Todo> = { atomicCompleted: false };
 
-            if (todo.recurrence && todo.recurrence !== 'none') {
+            if (isScheduledRecurrence(todo.recurrence)) {
                 const today = new Date();
                 undoUpdate.dueDate = today.toISOString();
                 undoUpdate.completed = false;
@@ -298,7 +354,7 @@ export function useTodoActions() {
 
             updateTodo(todo.id, undoUpdate);
 
-            const message = todo.recurrence && todo.recurrence !== 'none'
+            const message = isScheduledRecurrence(todo.recurrence)
                 ? `"${todo.title}" atomic completion undone and reset to today.`
                 : `"${todo.title}" atomic completion has been undone.`;
 
@@ -317,8 +373,8 @@ export function useTodoActions() {
                 };
             }
 
-            if (todo.recurrence && todo.recurrence !== 'none') {
-                const currentDate = new Date(todo.dueDate!);
+            if (isScheduledRecurrence(todo.recurrence) && todo.dueDate) {
+                const currentDate = new Date(todo.dueDate);
                 const nextDueDate = nextDue(currentDate, todo.recurrence);
                 updateTodo(todo.id, {
                     dueDate: nextDueDate.toISOString(),
@@ -360,6 +416,8 @@ export function useTodoActions() {
     };
 
     return {
+        playRepeatable,
+        unplayRepeatable,
         handleCheckChange,
         handleDeleteTodo,
         handlePuntTodo,

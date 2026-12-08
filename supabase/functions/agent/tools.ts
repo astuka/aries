@@ -216,6 +216,7 @@ export function todoOut(row: Record<string, unknown>) {
     ...(row.urgent ? { urgent: true } : {}),
     ...(row.recurrence && row.recurrence !== 'none' ? { recurrence: row.recurrence } : {}),
     ...(row.completed_at ? { completed_at: row.completed_at } : {}),
+    ...(row.recurrence === 'repeatable' ? { times_completed: Number(row.times_completed ?? 0) } : {}),
     ...(row.archived_at ? { archived: true } : {}),
   };
 }
@@ -260,11 +261,11 @@ function dueDate(args: Record<string, unknown>) {
 }
 
 // Keep in sync with src/lib/recurrence.ts.
-const RECURRENCE_HELP = "none | daily | weekly | monthly | yearly | monthly-nth:<n>:<dow> (n 1-4 or -1 = last; dow 0 Sun .. 6 Sat; e.g. monthly-nth:1:6 = every first Saturday)";
+const RECURRENCE_HELP = "none | daily | weekly | monthly | yearly | monthly-nth:<n>:<dow> (n 1-4 or -1 = last; dow 0 Sun .. 6 Sat; e.g. monthly-nth:1:6 = every first Saturday) | repeatable (do it any time, as often as you like; no due date; completing never closes it)";
 function recurrence(args: Record<string, unknown>) {
   const v = str(args, 'recurrence');
   if (v === undefined) return undefined;
-  if (!/^(none|daily|weekly|monthly|yearly|monthly-nth:(-1|[1-4]):[0-6])$/.test(v)) throw new ToolError('"recurrence" must be ' + RECURRENCE_HELP);
+  if (!/^(none|daily|weekly|monthly|yearly|repeatable|monthly-nth:(-1|[1-4]):[0-6])$/.test(v)) throw new ToolError('"recurrence" must be ' + RECURRENCE_HELP);
   return v;
 }
 
@@ -390,7 +391,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'complete_todo',
     title: 'Complete a todo',
-    description: 'Mark a todo done. A recurring todo moves to its next due date instead (like the app). Undo with uncomplete_todo. No gold/health effects from agents.',
+    description: 'Mark a todo done. A recurring todo moves to its next due date instead (like the app); a repeatable todo just counts one more time (times_completed +1) and stays open. Undo with uncomplete_todo. No gold/health effects from agents.',
     inputSchema: obj({ todo_id: S.str('Todo id') }, ['todo_id']),
     annotations: WRITE,
     async run(ctx, args) {
@@ -399,7 +400,9 @@ export const TOOLS: Tool[] = [
       const now = new Date().toISOString();
       const rec = String(t.recurrence ?? 'none');
       const patch: Record<string, unknown> = { completed_at: now };
-      if (rec !== 'none' && t.due_date) {
+      if (rec === 'repeatable') {
+        patch.times_completed = Number(t.times_completed ?? 0) + 1; // never closes
+      } else if (rec !== 'none' && t.due_date) {
         patch.prev_due_date = t.due_date;
         patch.due_date = nextDueIso(String(t.due_date), rec);
       } else {
@@ -412,13 +415,16 @@ export const TOOLS: Tool[] = [
   {
     name: 'uncomplete_todo',
     title: 'Undo completing a todo',
-    description: 'Reopen a completed todo, or move a recurring todo back to the due date it had before complete_todo.',
+    description: 'Reopen a completed todo, move a recurring todo back to the due date it had before complete_todo, or take one count off a repeatable todo.',
     inputSchema: obj({ todo_id: S.str('Todo id') }, ['todo_id']),
     annotations: WRITE,
     async run(ctx, args) {
       const t = await findTodo(ctx, str(args, 'todo_id', { required: true })!);
       const patch: Record<string, unknown> = { completed: 0, atomic_completed: 0, completed_at: null };
-      if (t.prev_due_date) { patch.due_date = t.prev_due_date; patch.prev_due_date = null; }
+      if (t.recurrence === 'repeatable' && !t.completed) {
+        if (!Number(t.times_completed ?? 0)) throw new ToolError('Not completed yet, nothing to undo.');
+        patch.times_completed = Number(t.times_completed) - 1;
+      } else if (t.prev_due_date) { patch.due_date = t.prev_due_date; patch.prev_due_date = null; }
       else if (!t.completed) throw new ToolError('Not completed, nothing to undo.');
       const rows = check(await ctx.db.from('todos').update(patch).eq('user_id', ctx.userId).eq('id', t.id).select('*')) as Record<string, unknown>[];
       return todoOut(rows[0]);

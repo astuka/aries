@@ -61,7 +61,7 @@ function CleanupItem({ todo }: { todo: Todo }) {
   }, [searchParams, todo.id]);
 
   const handleSave = () => {
-    if (title.trim() && difficulty && priority && dueDate) {
+    if (title.trim() && difficulty && priority) {
 
 
       // Find the context object to get its ID
@@ -80,7 +80,8 @@ function CleanupItem({ todo }: { todo: Todo }) {
         difficulty: difficulty as Todo['difficulty'],
         priority: priority as Todo['priority'],
         context: contextName || null,
-        dueDate: withTime(dueDate, dueTime).toISOString(),
+        // Undated is allowed (Deck cards); repeatable todos never carry a due date.
+                dueDate: dueDate && recurrence !== 'repeatable' ? withTime(dueDate, dueTime).toISOString() : null,
         recurrence: recurrence as Todo['recurrence'],
         url: url || null,
         description: description || null,
@@ -97,7 +98,7 @@ function CleanupItem({ todo }: { todo: Todo }) {
       toast({
         variant: 'destructive',
         title: 'Incomplete!',
-        description: 'Please fill out Title, Difficulty, Priority, and Due Date.'
+        description: 'Please fill out Title, Difficulty and Priority (the due date is optional).'
       })
     }
   };
@@ -237,6 +238,7 @@ function CleanupItem({ todo }: { todo: Todo }) {
                   {dueDate && <SelectItem value={nthRecurrenceFor(dueDate)}>{recurrenceLabel(nthRecurrenceFor(dueDate))}</SelectItem>}
                   {recurrence.startsWith('monthly-nth') && (!dueDate || recurrence !== nthRecurrenceFor(dueDate)) && <SelectItem value={recurrence}>{recurrenceLabel(recurrence)}</SelectItem>}
                   <SelectItem value="yearly">Yearly</SelectItem>
+                  <SelectItem value="repeatable">Repeatable (any time, never closes)</SelectItem>
                 </SelectContent>
               </Select>
             </div>

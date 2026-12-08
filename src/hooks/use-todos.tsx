@@ -11,9 +11,13 @@ import { getDb, subscribeToChanges } from '@/lib/database';
 
 interface TodosContextType {
   todos: Todo[];
-  addTodo: (title: string, url?: string, urgent?: boolean) => void;
+  /** Returns the new id. `extra` sets any other fields (context, recurrence, priority, ...). */
+  addTodo: (title: string, url?: string, urgent?: boolean, extra?: Partial<Todo>) => string;
   updateTodo: (id: string, updates: Partial<Todo>) => void;
   deleteTodo: (id: string) => void;
+  /** Soft-hide (archived_at = now); the row stays in the DB. Undo with unarchiveTodo. */
+  archiveTodo: (id: string) => void;
+  unarchiveTodo: (todo: Todo) => void;
   removeSkillFromTodos: (skillId: string) => void;
   completeTodo: (todo: Todo) => void;
   isLoading: boolean;
@@ -44,6 +48,8 @@ function dbRowToTodo(row: Record<string, unknown>): Todo {
     urgent: Boolean(row.urgent),
     currentStreak: Number(row.current_streak ?? 0),
     lastStreakUpdate: row.last_streak_update as string | null ?? null,
+    timesCompleted: Number(row.times_completed ?? 0),
+    completedAt: row.completed_at as string | null ?? null,
   };
 }
 
@@ -69,6 +75,8 @@ function todoToDbRow(updates: Partial<Todo>): Record<string, unknown> {
   if ('urgent' in updates) row.urgent = updates.urgent ? 1 : 0;
   if ('currentStreak' in updates) row.current_streak = updates.currentStreak;
   if ('lastStreakUpdate' in updates) row.last_streak_update = updates.lastStreakUpdate;
+  if ('timesCompleted' in updates) row.times_completed = updates.timesCompleted ?? 0;
+  if ('completedAt' in updates) row.completed_at = updates.completedAt;
   return row;
 }
 
@@ -109,7 +117,7 @@ export function TodosProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const addTodo = useCallback(
-    (title: string, url?: string, urgent?: boolean) => {
+    (title: string, url?: string, urgent?: boolean, extra?: Partial<Todo>) => {
       const db = getDb();
       const id = crypto.randomUUID();
 
@@ -129,12 +137,14 @@ export function TodosProvider({ children }: { children: ReactNode }) {
         url: url || null,
         urgent: urgent || false,
         createdAt: new Date().toISOString(),
+        ...extra,
       };
 
       const dbRow = todoToDbRow(newTodo);
       dbRow.id = id;
       db.insert('todos', dbRow);
       setTodos(prev => [...prev, newTodo]);
+      return id;
     },
     []
   );
@@ -154,6 +164,16 @@ export function TodosProvider({ children }: { children: ReactNode }) {
     const db = getDb();
     db.remove('todos', id);
     setTodos(prev => prev.filter(t => t.id !== id));
+  }, []);
+
+  const archiveTodo = useCallback((id: string) => {
+    getDb().update('todos', id, { archived_at: new Date().toISOString() });
+    setTodos(prev => prev.filter(t => t.id !== id));
+  }, []);
+
+  const unarchiveTodo = useCallback((todo: Todo) => {
+    getDb().update('todos', todo.id, { archived_at: null });
+    setTodos(prev => (prev.some(t => t.id === todo.id) ? prev : [...prev, todo]));
   }, []);
 
   const removeSkillFromTodos = useCallback(
@@ -181,7 +201,7 @@ export function TodosProvider({ children }: { children: ReactNode }) {
 
   return (
     <TodosContext.Provider
-      value={{ todos, addTodo, updateTodo, deleteTodo, removeSkillFromTodos, completeTodo, isLoading }}
+      value={{ todos, addTodo, updateTodo, deleteTodo, archiveTodo, unarchiveTodo, removeSkillFromTodos, completeTodo, isLoading }}
     >
       {children}
     </TodosContext.Provider>
