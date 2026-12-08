@@ -81,7 +81,7 @@ export function TodosProvider({ children }: { children: ReactNode }) {
       const db = getDb();
       try {
         const rows = await db.getAll('todos');
-        setTodos(rows.map(dbRowToTodo));
+        setTodos(rows.filter((r) => !r.archived_at).map(dbRowToTodo)); // archived = hidden, kept in the DB
       } catch (error) {
         console.error('Failed to load todos:', error);
       } finally {
@@ -99,7 +99,7 @@ export function TodosProvider({ children }: { children: ReactNode }) {
       timer = setTimeout(async () => {
         try {
           const rows = await getDb().getAll('todos');
-          setTodos(rows.map(dbRowToTodo));
+          setTodos(rows.filter((r) => !r.archived_at).map(dbRowToTodo)); // archived = hidden, kept in the DB
         } catch (error) {
           console.error('Failed to refresh todos:', error);
         }

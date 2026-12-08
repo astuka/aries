@@ -215,6 +215,8 @@ function todoOut(row: Record<string, unknown>) {
     ...(row.description ? { description: row.description } : {}),
     ...(row.urgent ? { urgent: true } : {}),
     ...(row.recurrence && row.recurrence !== 'none' ? { recurrence: row.recurrence } : {}),
+    ...(row.completed_at ? { completed_at: row.completed_at } : {}),
+    ...(row.archived_at ? { archived: true } : {}),
   };
 }
 
@@ -288,6 +290,42 @@ const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: fals
 const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
 
+
+/** Next due date (local wall time in TZ, time of day kept) - mirrors src/lib/recurrence.ts nextDueDate. */
+function nextDueIso(iso: string, rec: string): string {
+  const local = isoToLocal(iso); // 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM'
+  const [day, time = '00:00'] = local.split(' ');
+  const [y, m, d] = day.split('-').map(Number);
+  const [hh, mm] = time.split(':').map(Number);
+  const at = (Y: number, M: number, D: number) => new Date(Date.UTC(Y, M, D, hh, mm));
+  const cur = at(y, m - 1, d);
+  let next: Date;
+  const daysIn = (Y: number, M: number) => new Date(Date.UTC(Y, M + 1, 0)).getUTCDate();
+  const nth = /^monthly-nth:(-1|[1-4]):([0-6])$/.exec(rec);
+  if (rec === 'daily') next = at(y, m - 1, d + 1);
+  else if (rec === 'weekly') next = at(y, m - 1, d + 7);
+  else if (rec === 'monthly') next = at(y, m, Math.min(d, daysIn(y, m)));
+  else if (rec === 'yearly') next = at(y + 1, m - 1, Math.min(d, daysIn(y + 1, m - 1)));
+  else if (nth) {
+    const n = Number(nth[1]), dow = Number(nth[2]);
+    const pick = (Y: number, M: number) => {
+      if (n === -1) { const last = at(Y, M, daysIn(Y, M)); return at(Y, M, last.getUTCDate() - ((last.getUTCDay() - dow + 7) % 7)); }
+      const first = at(Y, M, 1);
+      return at(Y, M, 1 + ((dow - first.getUTCDay() + 7) % 7) + (n - 1) * 7);
+    };
+    next = pick(y, m - 1);
+    if (next <= cur) next = pick(y, m);
+  } else return iso;
+  const out = next.toISOString();
+  return localToIso(time === '00:00' ? out.slice(0, 10) : `${out.slice(0, 10)}T${out.slice(11, 16)}`);
+}
+
+async function findTodo(ctx: Ctx, id: string) {
+  const rows = check(await ctx.db.from('todos').select('*').eq('user_id', ctx.userId).eq('id', id).limit(1)) as Record<string, unknown>[];
+  if (!rows.length) throw new ToolError(`No todo with id ${id}. Use search_todos or list_todos.`);
+  return rows[0];
+}
+
 // ---------- library (notes) ----------
 const NOTE_KINDS = ['note', 'doc', 'reference', 'skill', 'log'] as const;
 const LINK_TYPES = ['todo', 'node', 'note', 'url'] as const;
@@ -349,6 +387,165 @@ async function uniqueSlug(ctx: Ctx, base: string) {
 // ---------- tools ----------
 
 export const TOOLS: Tool[] = [
+  {
+    name: 'complete_todo',
+    title: 'Complete a todo',
+    description: 'Mark a todo done. A recurring todo moves to its next due date instead (like the app). Undo with uncomplete_todo. No gold/health effects from agents.',
+    inputSchema: obj({ todo_id: S.str('Todo id') }, ['todo_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const t = await findTodo(ctx, str(args, 'todo_id', { required: true })!);
+      if (t.completed) throw new ToolError('Already completed.');
+      const now = new Date().toISOString();
+      const rec = String(t.recurrence ?? 'none');
+      const patch: Record<string, unknown> = { completed_at: now };
+      if (rec !== 'none' && t.due_date) {
+        patch.prev_due_date = t.due_date;
+        patch.due_date = nextDueIso(String(t.due_date), rec);
+      } else {
+        patch.completed = 1;
+      }
+      const rows = check(await ctx.db.from('todos').update(patch).eq('user_id', ctx.userId).eq('id', t.id).select('*')) as Record<string, unknown>[];
+      return { ...todoOut(rows[0]), ...(patch.due_date ? { recurring: true, moved_to: isoToLocal(String(patch.due_date)) } : {}) };
+    },
+  },
+  {
+    name: 'uncomplete_todo',
+    title: 'Undo completing a todo',
+    description: 'Reopen a completed todo, or move a recurring todo back to the due date it had before complete_todo.',
+    inputSchema: obj({ todo_id: S.str('Todo id') }, ['todo_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const t = await findTodo(ctx, str(args, 'todo_id', { required: true })!);
+      const patch: Record<string, unknown> = { completed: 0, atomic_completed: 0, completed_at: null };
+      if (t.prev_due_date) { patch.due_date = t.prev_due_date; patch.prev_due_date = null; }
+      else if (!t.completed) throw new ToolError('Not completed, nothing to undo.');
+      const rows = check(await ctx.db.from('todos').update(patch).eq('user_id', ctx.userId).eq('id', t.id).select('*')) as Record<string, unknown>[];
+      return todoOut(rows[0]);
+    },
+  },
+  {
+    name: 'archive_todo',
+    title: 'Archive a todo',
+    description: 'Hide a todo from the app without deleting it (kept in the database). Undo with unarchive_todo. Prefer this over delete_todo.',
+    inputSchema: obj({ todo_id: S.str('Todo id'), unarchive: S.bool('Set true to restore instead') }, ['todo_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const t = await findTodo(ctx, str(args, 'todo_id', { required: true })!);
+      const archived_at = args.unarchive === true ? null : new Date().toISOString();
+      const rows = check(await ctx.db.from('todos').update({ archived_at }).eq('user_id', ctx.userId).eq('id', t.id).select('*')) as Record<string, unknown>[];
+      return todoOut(rows[0]);
+    },
+  },
+  {
+    name: 'unarchive_todo',
+    title: 'Restore an archived todo',
+    description: 'Bring an archived todo back into the app.',
+    inputSchema: obj({ todo_id: S.str('Todo id') }, ['todo_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const t = await findTodo(ctx, str(args, 'todo_id', { required: true })!);
+      const rows = check(await ctx.db.from('todos').update({ archived_at: null }).eq('user_id', ctx.userId).eq('id', t.id).select('*')) as Record<string, unknown>[];
+      return todoOut(rows[0]);
+    },
+  },
+  {
+    name: 'complete_node',
+    title: 'Check a node off',
+    description: 'Mark a skill-tree node done (routines/habits count for the current reset). Undo with uncomplete_node. No gold/health effects from agents.',
+    inputSchema: obj({ node_id: S.str('Node id'), undo: S.bool('Set true to uncheck instead') }, ['node_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const id = str(args, 'node_id', { required: true });
+      const undo = args.undo === true;
+      return await mutateTree(ctx, (tree) => {
+        const n = requireNode(tree, id);
+        const reset = tree.resetCount ?? 0;
+        if (undo) {
+          n.checked = false;
+          if (n.type === 'habit') { n.checkedThisReset = false; n.timesCheckedThisReset = Math.max(0, (n.timesCheckedThisReset ?? 1) - 1); }
+          if (n.lastResetCount === reset) n.lastResetCount = (n.prevLastResetCount as number | null | undefined) ?? null;
+        } else {
+          n.prevLastResetCount = n.lastResetCount ?? null;
+          n.checked = true;
+          n.lastResetCount = reset;
+          n.highlighted = false;
+          if (n.type === 'habit') { n.checkedThisReset = true; n.timesCheckedThisReset = (n.timesCheckedThisReset ?? 0) + 1; }
+          if (n.type === 'routine') n.resetsSinceLastCompletion = null;
+        }
+        return publicNode(tree, n);
+      });
+    },
+  },
+  {
+    name: 'uncomplete_node',
+    title: 'Uncheck a node',
+    description: 'Undo complete_node.',
+    inputSchema: obj({ node_id: S.str('Node id') }, ['node_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      return await (TOOLS.find((t) => t.name === 'complete_node')!).run(ctx, { node_id: args.node_id, undo: true });
+    },
+  },
+  {
+    name: 'archive_node',
+    title: 'Archive a node',
+    description: 'Remove a node (and its connections) from the tree but keep a copy you can bring back with restore_node. Prefer this over delete_node. Children stay in the tree, disconnected.',
+    inputSchema: obj({ node_id: S.str('Node id') }, ['node_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const id = str(args, 'node_id', { required: true })!;
+      let snapshot: { node: Node; edges: Edge[] } | null = null;
+      const result = await mutateTree(ctx, (tree) => {
+        const n = requireNode(tree, id);
+        if (n.type === 'goal') throw new ToolError('The goal node can\'t be archived.');
+        const edges = Object.values(tree.edges).filter((e) => e.source === id || e.target === id);
+        snapshot = { node: structuredClone(n), edges: structuredClone(edges) };
+        delete tree.nodes[id];
+        for (const e of edges) delete tree.edges[e.id];
+        return { archived: n.label, edges_removed: edges.length };
+      });
+      const snap = snapshot as unknown as { node: Node; edges: Edge[] };
+      const row = check(await ctx.db.from('skill_tree_archive').insert({
+        user_id: ctx.userId, node_id: id, label: snap.node.label, node: snap.node, edges: snap.edges, archived_by: `agent:${ctx.agentName}`,
+      }).select('id').single()) as { id: string };
+      return { ...result, archive_id: row.id };
+    },
+  },
+  {
+    name: 'list_archived_nodes',
+    title: 'List archived nodes',
+    description: 'Nodes removed with archive_node (newest first) that can be restored.',
+    inputSchema: obj({ include_restored: S.bool('Also list ones already restored') }),
+    annotations: READ,
+    async run(ctx, args) {
+      let q = ctx.db.from('skill_tree_archive').select('id,node_id,label,archived_by,archived_at,restored_at').eq('user_id', ctx.userId).order('archived_at', { ascending: false }).limit(100);
+      if (args.include_restored !== true) q = q.is('restored_at', null);
+      return { archived: check(await q) };
+    },
+  },
+  {
+    name: 'restore_node',
+    title: 'Restore an archived node',
+    description: 'Put an archived node back where it was, with any connections whose other node still exists.',
+    inputSchema: obj({ archive_id: S.str('Id from archive_node / list_archived_nodes') }, ['archive_id']),
+    annotations: WRITE,
+    async run(ctx, args) {
+      const aid = str(args, 'archive_id', { required: true })!;
+      const rows = check(await ctx.db.from('skill_tree_archive').select('*').eq('user_id', ctx.userId).eq('id', aid).is('restored_at', null).limit(1)) as Record<string, unknown>[];
+      if (!rows.length) throw new ToolError('No restorable archived node with that id.');
+      const node = rows[0].node as Node, edges = rows[0].edges as Edge[];
+      const result = await mutateTree(ctx, (tree) => {
+        if (tree.nodes[node.id]) throw new ToolError('A node with that id is already in the tree.');
+        tree.nodes[node.id] = node;
+        let kept = 0;
+        for (const e of edges) if (tree.nodes[e.source] && tree.nodes[e.target]) { tree.edges[e.id] = e; kept++; }
+        return { restored: node.label, node_id: node.id, edges_restored: kept, edges_dropped: edges.length - kept };
+      });
+      check(await ctx.db.from('skill_tree_archive').update({ restored_at: new Date().toISOString() }).eq('id', aid));
+      return result;
+    },
+  },
   {
     name: 'search_library',
     title: 'Search the Library',
@@ -611,7 +808,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'update_node',
     title: 'Edit a node',
-    description: 'Rename a node, change its type, set or clear its URL or Star Map status, or highlight it for today\'s plan. A node with a status is parked (no reset damage); clearing the status activates it in the game. Does not check nodes off (that has game effects; the user does it in the app).',
+    description: 'Rename a node, change its type, set or clear its URL or Star Map status, or highlight it for today\'s plan. A node with a status is parked (no reset damage); clearing the status activates it in the game. Use complete_node to check it off.',
     inputSchema: obj({
       node_id: S.str('Node id'),
       label: S.str('New label'),
@@ -744,11 +941,12 @@ export const TOOLS: Tool[] = [
     name: 'list_todos',
     title: 'List todos',
     description: 'Todos in the planner. Open ones by default.',
-    inputSchema: obj({ include_completed: S.bool('Also include completed todos') }),
+    inputSchema: obj({ include_completed: S.bool('Also include completed todos'), include_archived: S.bool('Also include archived todos') }),
     annotations: READ,
     async run(ctx, args) {
       let q = ctx.db.from('todos').select('*').eq('user_id', ctx.userId).order('due_date', { ascending: true, nullsFirst: false });
       if (args.include_completed !== true) q = q.eq('completed', 0);
+      if (args.include_archived !== true) q = q.is('archived_at', null);
       const rows = check(await q) as Record<string, unknown>[];
       return { todos: rows.map(todoOut) };
     },
@@ -791,7 +989,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'update_todo',
     title: 'Edit a todo',
-    description: 'Change a todo\'s title, notes, due date/time, context, priority, difficulty, URL or recurrence. Completing todos is left to the user in the app (it pays out gold).',
+    description: 'Change a todo\'s title, notes, due date/time, context, priority, difficulty, URL or recurrence. Use complete_todo to mark it done.',
     inputSchema: obj({
       todo_id: S.str('Todo id'),
       title: S.str('New title'),
