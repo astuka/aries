@@ -1,8 +1,444 @@
-// Achievements view (placeholder until the redesign lands). Root sets data-view so --view-accent applies.
+// Achievements: an FTB-Quests-style quest map for long-horizon strategy nodes (goal / skills / tasks
+// of the Star Map). Chapters = skill branches. Routines and habits live in the Factory view.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Map as MapIcon, List, Pencil, Move, Spline, Plus, Check, Crown, Layers } from 'lucide-react';
+import type { SkillNode, SkillNodeStatus } from '@/lib/types';
+import { currentParam } from '@/lib/app-nav';
+import { useToast } from '@/hooks/use-toast';
+import { ToastAction } from '@/components/ui/toast';
+import { useQuestOps } from './use-quest-ops';
+import { ChapterMap } from './chapter-map';
+import { QuestBook } from './quest-book';
+import { QuestIcon } from './icons';
+import { QuestTileArt } from './quest-tile';
+import {
+  ALL_ID, STATE_STYLE, buildModel, stateText, defaultShape, isComplete, layoutChapter, progressOf,
+  type Chapter, type Line, type Pos, type QuestState,
+} from './model';
+import './achievements.css';
+
+type Banner = { key: number; kind: 'quest' | 'chapter'; title: string; node: SkillNode };
+const STAR_UNITS_PER_CELL = 40; // Star Map units per grid cell when placing brand-new quests
+const LIST_ORDER: QuestState[] = ['in_progress', 'available', 'blocked', 'draft', 'locked', 'continuous', 'too_vague', 'on_hold', 'complete'];
+
 export function AchievementsView() {
+  const { api, run, complete, setStatus } = useQuestOps();
+  const { nodes, edges, isLoading } = api;
+  const { toast } = useToast();
+  const model = useMemo(() => buildModel(nodes, edges), [nodes, edges]);
+
+  const [chapterId, setChapterId] = useState<string>(() => localStorage.getItem('aries.achievements.chapter') || ALL_ID);
+  const chapter: Chapter = model.chapters.find((c) => c.id === chapterId) ?? model.chapters[0];
+  useEffect(() => { localStorage.setItem('aries.achievements.chapter', chapter.id); }, [chapter.id]);
+
+  const [mode, setMode] = useState<'map' | 'list'>('map');
+  const [edit, setEdit] = useState(false);
+  const [tool, setTool] = useState<'move' | 'link'>('move');
+  const [selected, setSelected] = useState<string | null>(null);
+  const [linkFrom, setLinkFrom] = useState<string | null>(null);
+  const [burst, setBurst] = useState<string | null>(null);
+  const [banner, setBanner] = useState<Banner | null>(null);
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
+  const editable = edit && chapter.id !== ALL_ID;
+
+  const positions = useMemo(() => layoutChapter(chapter, nodes, chapter.id !== ALL_ID, model.prereqs), [chapter, nodes, model.prereqs]);
+
+  // Deep link: ?view=achievements&node=<id>
+  const deepLinked = useRef(false);
+  useEffect(() => {
+    if (deepLinked.current || isLoading) return;
+    const id = currentParam('node');
+    if (!id || !nodes[id]) return;
+    deepLinked.current = true;
+    const ch = nodes[id].type === 'skill' ? id : model.chapterOf[id];
+    if (ch && model.chapters.some((c) => c.id === ch)) setChapterId(ch);
+    setSelected(id);
+    setTimeout(() => setFocus({ id, n: Date.now() }), 50);
+  }, [isLoading, nodes, model]);
+
+  const jump = useCallback((id: string) => {
+    const n = nodes[id];
+    if (!n) return;
+    if (!chapter.questIds.includes(id)) {
+      const ch = n.type === 'skill' ? id : model.chapterOf[id];
+      setChapterId(ch && model.chapters.some((c) => c.id === ch) ? ch : ALL_ID);
+    }
+    setSelected(id);
+    setFocus({ id, n: Date.now() });
+  }, [nodes, chapter.questIds, model]);
+
+  /** Freeze the chapter's current (possibly derived) layout so later additions don't shuffle it. */
+  const bake = useCallback((pos: Record<string, Pos>, extra: Record<string, Pos> = {}) => {
+    const updates: Array<{ id: string; data: Partial<SkillNode> }> = [];
+    for (const [id, p] of Object.entries({ ...pos, ...extra })) {
+      const n = nodes[id];
+      if (!n) continue;
+      if (extra[id] || typeof n.questX !== 'number' || typeof n.questY !== 'number') updates.push({ id, data: { questX: p.x, questY: p.y } });
+    }
+    return updates;
+  }, [nodes]);
+
+  const celebrate = useCallback((n: SkillNode) => {
+    setBurst(n.id);
+    setTimeout(() => setBurst((b) => (b === n.id ? null : b)), 950);
+    const ch = model.chapters.find((c) => c.id === model.chapterOf[n.id] && c.hubId);
+    let kind: Banner['kind'] = 'quest';
+    let title = n.label;
+    if (ch && n.type === 'task') {
+      const rest = ch.questIds.filter((id) => id !== n.id && nodes[id]?.type === 'task');
+      if (rest.length > 0 && rest.every((id) => isComplete(nodes[id]))) { kind = 'chapter'; title = ch.title; }
+    }
+    setBanner({ key: Date.now(), kind, title, node: ch && kind === 'chapter' && ch.hubId ? nodes[ch.hubId] : n });
+  }, [model, nodes]);
+  useEffect(() => {
+    if (!banner) return;
+    const t = setTimeout(() => setBanner(null), banner.kind === 'chapter' ? 4200 : 3000);
+    return () => clearTimeout(t);
+  }, [banner]);
+
+  const doComplete = useCallback((n: SkillNode) => { complete(n); celebrate(n); }, [complete, celebrate]);
+  const doStatus = useCallback((n: SkillNode, s: SkillNodeStatus | null) => {
+    if (s === null && n.type === 'task') {
+      toast({ title: 'Quest is active', description: 'No status: it now takes reset damage while unchecked.' });
+    }
+    setStatus(n, s);
+  }, [setStatus, toast]);
+
+  const directEdge = useCallback((a: string, b: string) =>
+    Object.values(edges).find((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a)), [edges]);
+
+  const removeEdge = useCallback((edgeId: string) => {
+    const e = edges[edgeId];
+    if (!e) return;
+    api.deleteEdge(edgeId);
+    toast({
+      title: 'Dependency removed',
+      description: `${nodes[e.source]?.label ?? '?'} no longer requires ${nodes[e.target]?.label ?? '?'}.`,
+      action: <ToastAction altText="Undo" onClick={() => run((a) => a.addEdge(e.source, e.target))}>Undo</ToastAction>,
+    });
+  }, [api, edges, nodes, run, toast]);
+
+  const onLineClick = useCallback((l: Line) => {
+    if (l.edgeId) removeEdge(l.edgeId);
+    else toast({ title: 'Linked through a routine', description: 'This line passes through a routine or habit; change it in the Factory or Star Map.' });
+  }, [removeEdge, toast]);
+
+  const onUnlink = useCallback((self: string, other: string) => {
+    const e = directEdge(self, other);
+    if (e) removeEdge(e.id); else onLineClick({ id: '', from: self, to: other, edgeId: null });
+  }, [directEdge, removeEdge, onLineClick]);
+
+  const onLinkClick = useCallback((id: string) => {
+    if (!linkFrom) { setLinkFrom(id); return; }
+    if (linkFrom === id) { setLinkFrom(null); return; }
+    if (directEdge(linkFrom, id)) toast({ title: 'Already connected' });
+    else {
+      const pre = linkFrom;
+      // Miro convention: edge source = prerequisite. questRequires pins the direction explicitly.
+      api.updateNodes(requiresPatch(nodes, id, pre), { skipPersist: true });
+      run((a) => a.addEdge(pre, id)); // one save carries both
+      toast({ title: 'Dependency added', description: `${nodes[id]?.label} now requires ${nodes[pre]?.label}.` });
+    }
+    setLinkFrom(null);
+  }, [linkFrom, directEdge, api, nodes, toast, run]);
+
+  const onFlip = useCallback((dependent: string, prereq: string) => {
+    // currently `dependent` requires `prereq`; make it the other way round
+    api.updateNodes(requiresPatch(nodes, prereq, dependent));
+  }, [api, nodes]);
+
+  const onMove = useCallback((id: string, pos: Pos) => {
+    api.updateNodes(bake(positions, { [id]: pos }));
+  }, [api, bake, positions]);
+
+  const createAt = useCallback((pos: Pos) => {
+    if (chapter.id === ALL_ID) return;
+    const hub = chapter.hubId ? nodes[chapter.hubId] : null;
+    const id = api.addNode('task', Math.round((hub?.x ?? 0) + pos.x * STAR_UNITS_PER_CELL), Math.round((hub?.y ?? 0) + pos.y * STAR_UNITS_PER_CELL), 'New quest');
+    if (!id) return;
+    const baked = bake(positions);
+    // One follow-up save carries everything: the patch is applied locally, then addEdge persists the
+    // whole tree (separate rapid upserts can land out of order and drop the edge).
+    const patchUpdates = [...baked, { id, data: { status: 'draft' as const, questX: pos.x, questY: pos.y, ...(hub ? { questChapter: hub.id } : {}) } }];
+    run(
+      (a) => a.updateNodes(patchUpdates, hub ? { skipPersist: true } : undefined),
+      (a) => { if (hub) a.addEdge(id, hub.id); }, // Miro convention: source = prerequisite (the new quest feeds the hub)
+    );
+    setSelected(id);
+    setFocus({ id, n: Date.now() });
+  }, [chapter, nodes, api, bake, positions, run]);
+
+  const addQuestNearCentre = useCallback(() => {
+    // first free cell spiralling out from the hub
+    const taken = new Set(Object.values(positions).map((p) => `${p.x},${p.y}`));
+    const near = (x: number, y: number) => Object.values(positions).some((p) => Math.hypot(p.x - x, p.y - y) < 3);
+    for (let r = 3; r < 40; r += 1) {
+      for (let a = 0; a < 16; a++) {
+        const x = Math.round(Math.cos((a / 16) * Math.PI * 2) * r), y = Math.round(Math.sin((a / 16) * Math.PI * 2) * r);
+        if (!taken.has(`${x},${y}`) && !near(x, y)) { createAt({ x, y }); return; }
+      }
+    }
+  }, [positions, createAt]);
+
+  // keyboard: Esc, E edit, L list, [ ] chapters
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('input,textarea,select,[contenteditable=true]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') { if (linkFrom) setLinkFrom(null); else setSelected(null); }
+      else if (e.key === 'e') setEdit((v) => !v);
+      else if (e.key === 'l') setMode((m) => (m === 'map' ? 'list' : 'map'));
+      else if (e.key === '[' || e.key === ']') {
+        const i = model.chapters.findIndex((c) => c.id === chapter.id);
+        const next = model.chapters[(i + (e.key === ']' ? 1 : -1) + model.chapters.length) % model.chapters.length];
+        setChapterId(next.id);
+      }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [linkFrom, model.chapters, chapter.id]);
+  useEffect(() => { if (!edit) setLinkFrom(null); }, [edit]);
+
+  const sel = selected ? nodes[selected] : null;
+  const total = progressOf(model.chapters[0], nodes);
+
   return (
-    <div data-view="achievements" className="workshop-surface flex h-full w-full items-center justify-center">
-      <h1 className="font-display text-3xl view-accent">Achievements</h1>
+    <div data-view="achievements" className="workshop-surface flex h-full w-full overflow-hidden">
+      {/* chapter column */}
+      <nav className="flex w-[232px] shrink-0 flex-col border-r border-[#3a3124] bg-[#14110d]/80" aria-label="Chapters">
+        <div className="px-4 pb-3 pt-4">
+          <div className="font-display text-xl view-accent">Quest Book</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">{total.done} / {total.total} quests complete</div>
+          <ProgressBar done={total.done} total={total.total} />
+        </div>
+        <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-3">
+          {model.chapters.filter((c) => c.id === ALL_ID || edit || c.id === chapter.id || progressOf(c, nodes).total > 0).map((c, i) => {
+            const pr = progressOf(c, nodes);
+            const on = c.id === chapter.id;
+            const hub = c.hubId ? nodes[c.hubId] : null;
+            const full = pr.total > 0 && pr.done === pr.total;
+            return (
+              <motion.button
+                key={c.id}
+                layout
+                onClick={() => { setChapterId(c.id); setSelected(null); }}
+                className={`relative flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-[hsl(var(--view-accent))] ${on ? 'q-chapter-on' : 'hover:bg-white/[0.03]'}`}
+                whileHover={{ x: 2 }}
+                whileTap={{ scale: 0.98 }}
+                title={i < 10 ? `${c.title} ([ / ] to switch)` : c.title}
+              >
+                <span
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md"
+                  style={{ background: '#211b14', boxShadow: `0 0 0 1.5px ${full ? '#e8b84a' : on ? 'hsl(var(--view-accent))' : '#4a3f2c'}` }}
+                >
+                  {hub ? <QuestIcon node={hub} className="h-4 w-4 text-[#ecdcb8]" /> : c.id === ALL_ID ? <Crown className="h-4 w-4 text-[#ecdcb8]" /> : <Layers className="h-4 w-4 text-[#ecdcb8]" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className={`block truncate text-sm ${on ? 'text-[#f6e6bf]' : 'text-[#d6c8ab]'}`}>{c.title}</span>
+                  <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    {full && <Check className="h-3 w-3 text-[#e8b84a]" />}{pr.done}/{pr.total}
+                    <span className="h-1 flex-1 overflow-hidden rounded-full bg-black/40">
+                      <span className="block h-full rounded-full" style={{ width: `${pr.total ? (pr.done / pr.total) * 100 : 0}%`, background: '#d9a83c' }} />
+                    </span>
+                  </span>
+                </span>
+              </motion.button>
+            );
+          })}
+        </div>
+        <div className="border-t border-[#3a3124] px-3 py-2 text-[10px] leading-relaxed text-muted-foreground">
+          <Legend />
+        </div>
+      </nav>
+
+      {/* chapter panel */}
+      <main className="relative flex min-w-0 flex-1 flex-col p-3">
+        <header className="mb-2 flex flex-wrap items-center gap-3 px-1">
+          <div className="min-w-0">
+            <h1 className="font-display truncate text-2xl leading-tight text-[#f3e3ba]">{chapter.title}</h1>
+            <div className="text-xs text-muted-foreground">
+              {(() => { const pr = progressOf(chapter, nodes); return `${pr.done} of ${pr.total} quests complete`; })()}
+              {chapter.id === ALL_ID && ' · the whole Star Map, as laid out there'}
+            </div>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            {edit && mode === 'map' && chapter.id !== ALL_ID && (
+              <div className="flex items-center gap-1 rounded-md border border-[#4a3f2c] bg-[#16120e] p-0.5">
+                <ToolBtn on={tool === 'move'} onClick={() => setTool('move')} title="Move quests (drag, snaps to grid)"><Move className="h-4 w-4" /> Move</ToolBtn>
+                <ToolBtn on={tool === 'link'} onClick={() => { setTool('link'); setLinkFrom(null); }} title="Connect: click the prerequisite, then the quest it unlocks"><Spline className="h-4 w-4" /> Connect</ToolBtn>
+                <ToolBtn on={false} onClick={addQuestNearCentre} title="Add a quest to this chapter (or double-click the grid)"><Plus className="h-4 w-4" /> Quest</ToolBtn>
+              </div>
+            )}
+            <div className="flex items-center gap-1 rounded-md border border-[#4a3f2c] bg-[#16120e] p-0.5">
+              <ToolBtn on={mode === 'map'} onClick={() => setMode('map')} title="Map (L)"><MapIcon className="h-4 w-4" /></ToolBtn>
+              <ToolBtn on={mode === 'list'} onClick={() => setMode('list')} title="List (L)"><List className="h-4 w-4" /></ToolBtn>
+            </div>
+            <ToolBtn on={edit} onClick={() => setEdit((v) => !v)} title="Edit mode (E)" bordered><Pencil className="h-4 w-4" /> {edit ? 'Editing' : 'Edit'}</ToolBtn>
+          </div>
+        </header>
+        {edit && mode === 'map' && (
+          <div className="mb-2 px-1 text-xs text-[#c9b48a]">
+            {chapter.id === ALL_ID
+              ? 'The All chapter mirrors the Star Map layout. Pick a chapter on the left to arrange its quests.'
+              : tool === 'link'
+                ? linkFrom ? `Now click the quest that requires “${nodes[linkFrom]?.label}”. Esc cancels.` : 'Click the prerequisite quest first, then the quest it unlocks. Click a line to remove it.'
+                : 'Drag quests to arrange them (snaps to the grid). Double-click empty grid to add a quest. Click a line to remove a dependency.'}
+          </div>
+        )}
+
+        <div className="relative min-h-0 flex-1">
+          {isLoading ? (
+            <div className="q-panel flex h-full items-center justify-center rounded-xl text-muted-foreground">Opening the quest book...</div>
+          ) : chapter.questIds.length === 0 ? (
+            <div className="q-panel flex h-full flex-col items-center justify-center gap-2 rounded-xl text-muted-foreground">
+              <p>No quests here yet.</p>
+              {chapter.id !== ALL_ID && <button className="tactile rounded-md border border-[#4a3f2c] px-3 py-1.5 text-sm text-[#ecdcb8]" onClick={() => { setEdit(true); addQuestNearCentre(); }}>Add the first quest</button>}
+            </div>
+          ) : mode === 'map' ? (
+            <ChapterMap
+              key={chapter.id}
+              chapter={chapter} model={model} nodes={nodes} positions={positions}
+              editable={editable} tool={tool} selectedId={selected} linkFrom={linkFrom} burstId={burst} focus={focus}
+              onOpen={(id) => setSelected(id)} onLinkClick={onLinkClick} onMove={onMove} onLineClick={onLineClick} onCreateAt={createAt}
+            />
+          ) : (
+            <QuestList chapter={chapter} model={model} nodes={nodes} onOpen={setSelected} onComplete={doComplete} />
+          )}
+
+          <AnimatePresence>
+            {sel && (
+              <QuestBook
+                key={sel.id}
+                node={sel} nodes={nodes} model={model} chapters={model.chapters} editMode={edit}
+                onClose={() => setSelected(null)}
+                onJump={jump}
+                onUpdate={(patch) => api.updateNode(sel.id, patch)}
+                onStatus={(s) => doStatus(sel, s)}
+                onComplete={() => doComplete(sel)}
+                onReopen={() => setStatus(sel, 'in_progress')}
+                onUnlink={(other) => onUnlink(sel.id, other)}
+                onFlip={onFlip}
+              />
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {banner && <QuestBanner key={banner.key} banner={banner} />}
+          </AnimatePresence>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/** Patch so `dependent` explicitly requires `prereq` (and not the reverse). */
+function requiresPatch(nodes: Record<string, SkillNode>, dependent: string, prereq: string) {
+  const d = nodes[dependent], p = nodes[prereq];
+  const out: Array<{ id: string; data: Partial<SkillNode> }> = [];
+  if (d) out.push({ id: dependent, data: { questRequires: [...new Set([...(d.questRequires ?? []), prereq])] } });
+  if (p?.questRequires?.includes(dependent)) out.push({ id: prereq, data: { questRequires: p.questRequires.filter((x) => x !== dependent) } });
+  return out;
+}
+
+function QuestBanner({ banner }: { banner: Banner }) {
+  const chapter = banner.kind === 'chapter';
+  return (
+    <motion.div
+      initial={{ y: -90, opacity: 0, scale: 0.9 }}
+      animate={{ y: 0, opacity: 1, scale: 1 }}
+      exit={{ y: -60, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 380, damping: 24 }}
+      className="pointer-events-none absolute left-1/2 top-4 z-50 -translate-x-1/2"
+      role="status"
+    >
+      <div
+        className="flex items-center gap-3 rounded-md px-5 py-3"
+        style={{
+          background: 'linear-gradient(180deg,#2a2016,#16110b)',
+          border: `2px solid ${chapter ? '#f5cd62' : '#c9963a'}`,
+          boxShadow: `0 0 0 1px #000, 0 0 ${chapter ? 40 : 22}px rgba(245,205,98,.45), 0 12px 28px rgba(0,0,0,.6)`,
+        }}
+      >
+        <QuestTileArt node={banner.node} state="complete" shape={defaultShape(banner.node, 0)} size="sm" />
+        <div>
+          <div className="font-display text-xs uppercase tracking-[0.25em] text-[#f5cd62]">{chapter ? 'Chapter complete!' : 'Quest complete!'}</div>
+          <div className="font-display max-w-[360px] truncate text-lg text-[#fff1cc]">{banner.title}</div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+function QuestList({ chapter, model, nodes, onOpen, onComplete }: {
+  chapter: Chapter; model: ReturnType<typeof buildModel>; nodes: Record<string, SkillNode>;
+  onOpen: (id: string) => void; onComplete: (n: SkillNode) => void;
+}) {
+  const ids = chapter.questIds.filter((id) => nodes[id]).sort((a, b) => {
+    const d = LIST_ORDER.indexOf(model.state[a]) - LIST_ORDER.indexOf(model.state[b]);
+    return d || nodes[a].label.localeCompare(nodes[b].label);
+  });
+  return (
+    <div className="q-panel h-full overflow-y-auto rounded-xl p-2">
+      <ul className="divide-y divide-[#2c251c]">
+        {ids.map((id) => {
+          const n = nodes[id], st = model.state[id];
+          const pre = model.prereqs[id] ?? [];
+          return (
+            <li key={id} className="flex items-center gap-3 px-2 py-1.5 hover:bg-white/[0.03]">
+              <button
+                onClick={() => !isComplete(n) && onComplete(n)}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded border"
+                style={{ borderColor: STATE_STYLE[st].frame, background: st === 'complete' ? '#e8b84a' : 'transparent' }}
+                title={isComplete(n) ? 'Complete' : 'Complete quest'}
+                aria-label={`Complete ${n.label}`}
+              >
+                {st === 'complete' && <Check className="h-3.5 w-3.5 text-[#1a140c]" strokeWidth={3} />}
+              </button>
+              <QuestIcon node={n} className="h-4 w-4 shrink-0 text-[#cdbb93]" />
+              <button className="min-w-0 flex-1 truncate text-left text-sm text-[#eadbb9] hover:underline" onClick={() => onOpen(id)} style={st === 'complete' ? { opacity: 0.55, textDecoration: 'line-through' } : undefined}>
+                {n.label}
+              </button>
+              {pre.length > 0 && <span className="text-[11px] text-muted-foreground">{pre.filter((p) => nodes[p] && isComplete(nodes[p])).length}/{pre.length} req</span>}
+              <span className="w-24 shrink-0 text-right text-xs" style={{ color: stateText(st) }}>{STATE_STYLE[st].label}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function ToolBtn({ on, onClick, title, children, bordered }: { on: boolean; onClick: () => void; title: string; children: React.ReactNode; bordered?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors ${bordered ? 'border border-[#4a3f2c]' : ''}`}
+      style={{ background: on ? 'hsl(var(--view-accent))' : bordered ? '#16120e' : 'transparent', color: on ? '#1d1509' : '#e4d3ac' }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ProgressBar({ done, total }: { done: number; total: number }) {
+  return (
+    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/50 shadow-inner">
+      <motion.div className="h-full rounded-full" style={{ background: 'linear-gradient(90deg,#b8862c,#f5cd62)' }} animate={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+    </div>
+  );
+}
+
+function Legend() {
+  const items: QuestState[] = ['available', 'in_progress', 'locked', 'blocked', 'on_hold', 'complete'];
+  return (
+    <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
+      {items.map((s) => (
+        <span key={s} className="flex items-center gap-1.5">
+          <span className="inline-block h-2 w-2 rotate-45" style={{ background: STATE_STYLE[s].frame }} />{STATE_STYLE[s].label}
+        </span>
+      ))}
     </div>
   );
 }

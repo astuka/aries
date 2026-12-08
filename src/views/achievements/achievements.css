@@ -1,0 +1,77 @@
+/* Achievements quest map (FTB-Quests feel, original art). Scoped under [data-view='achievements']. */
+[data-view='achievements'] {
+  --q-panel: 30 14% 9%;
+  --q-panel-2: 32 16% 12%;
+  --q-grid: 40 30% 60%;
+}
+
+[data-view='achievements'] .q-panel {
+  background-color: hsl(var(--q-panel));
+  box-shadow: inset 0 0 0 1px hsl(var(--view-accent) / 0.18), inset 0 0 80px rgba(0, 0, 0, 0.65);
+}
+
+[data-view='achievements'] .q-chapter-on {
+  background: linear-gradient(90deg, hsl(var(--view-accent) / 0.22), hsl(var(--view-accent) / 0.04));
+  box-shadow: inset 3px 0 0 hsl(var(--view-accent));
+}
+
+/* shapes: outer = frame colour, inner = dark face, both clipped */
+.q-shape-square { clip-path: inset(0 round 18%); }
+.q-shape-hex { clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+.q-shape-circle { clip-path: circle(50% at 50% 50%); }
+.q-shape-diamond { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+
+.q-face {
+  background:
+    radial-gradient(circle at 35% 28%, rgba(255, 240, 210, 0.16), transparent 55%),
+    linear-gradient(160deg, #2e2822, #17130f);
+}
+.q-face-complete {
+  background:
+    radial-gradient(circle at 35% 28%, rgba(255, 230, 160, 0.35), transparent 60%),
+    linear-gradient(160deg, #5a4520, #2a1f0e);
+}
+
+@keyframes q-pulse {
+  0%, 100% { filter: drop-shadow(0 0 3px var(--q-glow)) drop-shadow(0 2px 3px rgba(0,0,0,.7)); }
+  50% { filter: drop-shadow(0 0 12px var(--q-glow)) drop-shadow(0 2px 3px rgba(0,0,0,.7)); }
+}
+.q-tile { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.75)); transition: filter 160ms ease, transform 160ms ease; }
+.q-tile-glow { filter: drop-shadow(0 0 6px var(--q-glow)) drop-shadow(0 3px 4px rgba(0, 0, 0, 0.75)); }
+.q-tile-pulse { animation: q-pulse 1.8s ease-in-out infinite; }
+.q-tile:hover { transform: scale(1.08); }
+.q-tile-dragging { transform: scale(1.14) rotate(-3deg); filter: drop-shadow(0 14px 16px rgba(0, 0, 0, 0.8)); transition: none; }
+
+@keyframes q-burst {
+  0% { transform: translate(-50%, -50%) scale(0.6); opacity: 0.95; }
+  100% { transform: translate(-50%, -50%) scale(2.6); opacity: 0; }
+}
+.q-burst {
+  position: absolute; left: 50%; top: 50%; width: 100%; height: 100%;
+  border-radius: 9999px; border: 3px solid #f5cd62; box-shadow: 0 0 24px #f5cd62;
+  animation: q-burst 900ms ease-out forwards; pointer-events: none;
+}
+
+@keyframes q-flow { to { stroke-dashoffset: -24; } }
+.q-line-flow { stroke-dasharray: 4 8; animation: q-flow 1.2s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .q-tile-pulse, .q-line-flow, .q-burst { animation: none; }
+  .q-tile, .q-tile:hover, .q-tile-dragging { transition: none; transform: none; }
+}
+
+/* quest book page */
+[data-view='achievements'] .q-book {
+  background:
+    linear-gradient(90deg, rgba(90, 60, 30, 0.18), transparent 6%),
+    radial-gradient(ellipse at 30% 0%, rgba(255, 250, 235, 0.5), transparent 60%),
+    hsl(var(--paper));
+  color: hsl(var(--paper-ink));
+  box-shadow: inset 0 0 40px rgba(120, 80, 30, 0.25), var(--shadow-drop, 0 20px 40px rgba(0,0,0,.5));
+}
+[data-view='achievements'] .q-book input,
+[data-view='achievements'] .q-book textarea {
+  background: rgba(255, 252, 240, 0.55);
+  border: 1px solid hsl(var(--paper-edge));
+  color: hsl(var(--paper-ink));
+}
