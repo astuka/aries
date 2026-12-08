@@ -82,7 +82,7 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl max-h-[90vh] flex flex-col bg-slate-900 border-slate-700 text-white">
-        <DialogHeader className="flex-shrink-0">
+        <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2 text-white">
             <Inbox className="h-5 w-5" />
             Inbox
@@ -94,7 +94,7 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
 
         <div className="flex flex-col gap-4 overflow-y-auto flex-1 min-h-0 py-4">
           {/* Add New Item Form */}
-          <div className="flex-shrink-0 space-y-3 p-4 rounded-lg bg-slate-800 border border-slate-700">
+          <div className="shrink-0 space-y-3 p-4 rounded-lg bg-slate-800 border border-slate-700">
             <div className="space-y-2">
               <Label htmlFor="name" className="text-slate-300">Name *</Label>
               <Input
@@ -136,11 +136,11 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
             </Button>
           </div>
 
-          <Separator className="flex-shrink-0 bg-slate-700" />
+          <Separator className="shrink-0 bg-slate-700" />
 
           {/* Inbox Items List */}
           <div className="flex flex-col gap-2 flex-1 min-h-0">
-            <h4 className="flex-shrink-0 text-sm font-medium text-slate-300">Inbox Items ({items.length})</h4>
+            <h4 className="shrink-0 text-sm font-medium text-slate-300">Inbox Items ({items.length})</h4>
             <ScrollArea className="flex-1 rounded-md border border-slate-700 p-4 bg-slate-800/50">
               {items.length === 0 ? (
                 <p className="text-sm text-slate-500 text-center py-8">
@@ -155,9 +155,9 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                     >
                       <div className="flex-1 space-y-2">
                         <div className="flex items-start gap-2">
-                          <p className="text-sm font-medium text-white break-words flex-1">{item.name}</p>
+                          <p className="text-sm font-medium text-white wrap-break-word flex-1">{item.name}</p>
                           {item.url && (
-                            <Badge variant="secondary" className="bg-slate-800 text-slate-300 text-xs flex-shrink-0">
+                            <Badge variant="secondary" className="bg-slate-800 text-slate-300 text-xs shrink-0">
                               URL
                             </Badge>
                           )}

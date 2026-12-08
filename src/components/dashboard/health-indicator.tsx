@@ -18,7 +18,7 @@ export function HealthIndicator() {
   const isHighHealth = health > 100;
 
   return (
-    <div className="flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-sm font-medium shadow-sm">
+    <div className="flex items-center gap-2 rounded-full border bg-card px-3 py-1 text-sm font-medium shadow-xs">
       <Heart 
         className={`h-5 w-5 ${
           isCriticalHealth 

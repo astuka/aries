@@ -105,7 +105,7 @@ export function EditTodoModal({ todo, onSave, variant = "icon", iconVariant = "e
                 )}
             </DialogTrigger>
             <DialogContent className="sm:max-w-[425px] max-h-[90vh] flex flex-col">
-                <DialogHeader className="flex-shrink-0">
+                <DialogHeader className="shrink-0">
                     <DialogTitle>Edit Todo</DialogTitle>
                     <DialogDescription>
                         Make changes to your todo. Click save when you're done.
@@ -216,7 +216,7 @@ export function EditTodoModal({ todo, onSave, variant = "icon", iconVariant = "e
                         />
                     </div>
                 </div>
-                <DialogFooter className="flex-shrink-0 border-t pt-4">
+                <DialogFooter className="shrink-0 border-t pt-4">
                     <Button variant="outline" onClick={() => setOpen(false)}>
                         Cancel
                     </Button>

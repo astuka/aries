@@ -1220,7 +1220,7 @@ export function SkillTreeCanvas() {
     return (
         <div className="relative w-full h-full bg-[#0f172a] overflow-hidden flex flex-col" style={{ height: '100%' }}>
             {/* Toolbar */}
-            <div className="absolute top-4 left-4 z-20 flex flex-col gap-2 p-2 bg-slate-900/80 backdrop-blur rounded-lg border border-slate-700">
+            <div className="absolute top-4 left-4 z-20 flex flex-col gap-2 p-2 bg-slate-900/80 backdrop-blur-sm rounded-lg border border-slate-700">
                 <div className="flex items-center gap-2 mb-2">
                     <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">Mode</span>
                     <Button
@@ -1657,7 +1657,7 @@ export function SkillTreeCanvas() {
                                 size="icon"
                                 variant="secondary"
                                 onClick={handleSelectRandomNode}
-                                className="bg-slate-900/80 backdrop-blur border border-slate-700 text-white hover:bg-slate-800"
+                                className="bg-slate-900/80 backdrop-blur-sm border border-slate-700 text-white hover:bg-slate-800"
                             >
                                 <Dice6 className="w-4 h-4" />
                             </Button>
@@ -1674,7 +1674,7 @@ export function SkillTreeCanvas() {
                                 size="icon"
                                 variant="secondary"
                                 onClick={handleClearCheckedTasks}
-                                className="bg-slate-900/80 backdrop-blur border border-slate-700 text-white hover:bg-slate-800"
+                                className="bg-slate-900/80 backdrop-blur-sm border border-slate-700 text-white hover:bg-slate-800"
                             >
                                 <Sparkles className="w-4 h-4" />
                             </Button>
@@ -1692,7 +1692,7 @@ export function SkillTreeCanvas() {
                                     size="icon"
                                     variant="secondary"
                                     onClick={() => setInboxOpen(true)}
-                                    className="bg-slate-900/80 backdrop-blur border border-slate-700 text-white hover:bg-slate-800"
+                                    className="bg-slate-900/80 backdrop-blur-sm border border-slate-700 text-white hover:bg-slate-800"
                                 >
                                     <Inbox className="w-4 h-4" />
                                 </Button>
@@ -1715,7 +1715,7 @@ export function SkillTreeCanvas() {
                                 size="icon"
                                 variant="secondary"
                                 onClick={() => setDailyResetConfirmOpen(true)}
-                                className="bg-slate-900/80 backdrop-blur border border-slate-700 text-white hover:bg-slate-800"
+                                className="bg-slate-900/80 backdrop-blur-sm border border-slate-700 text-white hover:bg-slate-800"
                             >
                                 <Calendar className="w-4 h-4" />
                             </Button>
@@ -1801,7 +1801,7 @@ export function SkillTreeCanvas() {
                                 size="icon" 
                                 variant="secondary" 
                                 onClick={handleZoomIn}
-                                className="bg-slate-900/80 backdrop-blur border border-slate-700 text-white hover:bg-slate-800"
+                                className="bg-slate-900/80 backdrop-blur-sm border border-slate-700 text-white hover:bg-slate-800"
                             >
                                 <ZoomIn className="w-4 h-4" />
                             </Button>
@@ -1818,7 +1818,7 @@ export function SkillTreeCanvas() {
                                 size="icon" 
                                 variant="secondary" 
                                 onClick={handleZoomOut}
-                                className="bg-slate-900/80 backdrop-blur border border-slate-700 text-white hover:bg-slate-800"
+                                className="bg-slate-900/80 backdrop-blur-sm border border-slate-700 text-white hover:bg-slate-800"
                             >
                                 <ZoomOut className="w-4 h-4" />
                             </Button>
@@ -1831,7 +1831,7 @@ export function SkillTreeCanvas() {
                 <TooltipProvider>
                     <Tooltip>
                         <TooltipTrigger asChild>
-                            <Button size="icon" variant="secondary" onClick={handleCenterOnGoal} className="bg-slate-900/80 backdrop-blur border border-slate-700 text-white hover:bg-slate-800">
+                            <Button size="icon" variant="secondary" onClick={handleCenterOnGoal} className="bg-slate-900/80 backdrop-blur-sm border border-slate-700 text-white hover:bg-slate-800">
                                 <Maximize className="w-4 h-4" />
                             </Button>
                         </TooltipTrigger>

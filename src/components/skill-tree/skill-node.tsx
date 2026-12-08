@@ -213,7 +213,7 @@ export function SkillNodeComponent({
             {/* Label */}
             {showLabel && (
                 <div className={cn(
-                    "absolute top-full mt-2 left-1/2 -translate-x-1/2 whitespace-nowrap text-xs font-semibold px-2 py-1 rounded bg-black/80 text-white pointer-events-none transition-opacity z-[9999]",
+                    "absolute top-full mt-2 left-1/2 -translate-x-1/2 whitespace-nowrap text-xs font-semibold px-2 py-1 rounded bg-black/80 text-white pointer-events-none transition-opacity z-9999",
                     isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                 )}>
                     {label}

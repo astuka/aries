@@ -297,7 +297,7 @@ export function DailyNotesModal({ open, onOpenChange }: DailyNotesModalProps) {
                             variant="ghost"
                             size="sm"
                             onClick={() => deleteQuestion(q.id)}
-                            className="h-8 w-8 p-0 flex-shrink-0 text-slate-500 hover:text-red-400 hover:bg-slate-700"
+                            className="h-8 w-8 p-0 shrink-0 text-slate-500 hover:text-red-400 hover:bg-slate-700"
                           >
                             <Trash2 className="h-4 w-4" />
                           </Button>

@@ -73,13 +73,13 @@ export function TodoItem({
                     id={`todo-${todo.id}`}
                     checked={todo.completed}
                     onCheckedChange={() => handleCheckChange(todo)}
-                    className="mt-1 flex-shrink-0"
+                    className="mt-1 shrink-0"
                     disabled={todo.atomicCompleted}
                 />
                 <div className="flex-1 min-w-0">
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                         <div className="flex items-center gap-2">
-                            <label htmlFor={`todo-${todo.id}`} className="font-medium cursor-pointer break-words">{todo.title}</label>
+                            <label htmlFor={`todo-${todo.id}`} className="font-medium cursor-pointer wrap-break-word">{todo.title}</label>
                             {todo.atomicCompleted && (
                                 <Badge variant="secondary" className="text-xs">
                                     <Beaker className="h-3 w-3 mr-1" />
@@ -92,7 +92,7 @@ export function TodoItem({
                                 href={todo.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="text-primary hover:text-primary/80 transition-colors flex-shrink-0"
+                                className="text-primary hover:text-primary/80 transition-colors shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                             >
                                 <ExternalLink className="h-4 w-4" />
@@ -139,7 +139,7 @@ export function TodoItem({
                     )}
                 </div>
             </div>
-            <div className="flex items-center gap-1 sm:gap-2 flex-shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                 <Button
                     variant="ghost"
                     size="icon"

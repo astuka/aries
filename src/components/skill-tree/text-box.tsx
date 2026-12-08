@@ -133,7 +133,7 @@ export function TextBoxComponent({
                         onChange={(e) => setLocalText(e.target.value)}
                         onKeyDown={handleKeyDown}
                         onBlur={handleBlur}
-                        className="w-full bg-transparent text-white text-sm resize-none outline-none"
+                        className="w-full bg-transparent text-white text-sm resize-none outline-hidden"
                         style={{ minHeight: 60 }}
                         rows={3}
                         onClick={(e) => e.stopPropagation()}
@@ -143,8 +143,8 @@ export function TextBoxComponent({
                     </div>
                 </div>
             ) : (
-                <div className="bg-slate-900/90 border border-slate-700 rounded-lg p-2 shadow-md backdrop-blur-sm">
-                    <div className="text-white text-sm whitespace-pre-wrap break-words select-none">
+                <div className="bg-slate-900/90 border border-slate-700 rounded-lg p-2 shadow-md backdrop-blur-xs">
+                    <div className="text-white text-sm whitespace-pre-wrap wrap-break-word select-none">
                         {text ? parseTextWithLinks(text) : <span className="text-slate-500 italic">Empty text box</span>}
                     </div>
                 </div>

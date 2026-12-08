@@ -1,104 +1,97 @@
 # Aries
 
-![](https://substackcdn.com/image/fetch/$s_!Lj69!,w_1456,c_limit,f_webp,q_auto:good,fl_progressive:steep/https%3A%2F%2Fsubstack-post-media.s3.amazonaws.com%2Fpublic%2Fimages%2Fea6398c4-bee6-4ef1-bb8e-5175f0956634_1280x720.jpeg)
-
 **A gamified productivity system with real stakes.**
 
-Most todo apps let your tasks rot in peace. Aries doesn't. Every task has a health bar that decays over time — neglect it too long and it dies. Your habits build a skill tree. Your daily output earns gold. Death means losing data.
+Most todo apps let your tasks rot in peace. Aries doesn't. Every task has a health bar that decays over time. Neglect it too long and it dies. Your habits build a skill tree. Your daily output earns gold. Death means losing data.
 
 It's not a checklist. It's a game you play with your own life.
 
-**Free and open source. No account. No cloud. No subscription. Just you versus your own ambition.**
+![The Aries skill tree in check-in mode](docs/screenshots/skill-tree.png)
 
 ---
 
-## How It Works
+## How it works
 
-### Node-Based Skill Tree
+### Node-based skill tree
 
-Your entire productivity system lives on a single canvas — inspired by the skill trees from *Path of Exile* and *Final Fantasy X*. Your major life goal sits at the center. Everything branches outward: health splits into diet and fitness, career splits into specific projects, creativity splits into habits and tasks. Complete all children of a node and the parent lights up. Progress cascades back to the center.
+Your whole productivity system lives on one canvas, inspired by the skill trees in *Path of Exile* and *Final Fantasy X*. Your major life goal sits at the center and everything branches outward: health splits into diet and fitness, craft splits into specific projects, and so on. Complete all children of a node and the parent lights up. Progress cascades back to the center.
 
-Four node types:
+| Node | What it is |
+|---|---|
+| **Goal** | The center of the tree: your final life goal. |
+| **Skill** | A branch that groups the nodes beneath it. |
+| **Task** | Do it once, done forever. |
+| **Routine** | A recurring commitment. Builds a streak each reset you keep it. |
+| **Habit** | Optional and repeatable. Doesn't count toward your score but improves your health. |
 
-- **Task nodes** — do it once, done forever.
-- **Daily nodes** — recurring commitments, every day.
-- **Habit nodes** — optional, repeatable multiple times per day. Don't count toward your score but improve your health.
-- **Center node** — your Ubermensch. The final life goal.
+![Edit mode: drag nodes from the toolbar onto the canvas](docs/screenshots/edit-mode.png)
 
-### Health System
+### Health
 
-Completing tasks and habits increases your health. Missing dailies and neglecting task nodes deals damage — and the damage compounds over time. Health is uncapped, so a great week builds a real buffer.
+Completing tasks and habits raises your health. Missed routines and neglected tasks deal damage, and the damage compounds over time. Health is uncapped, so a great week builds a real buffer. Gold has one job: buying healing potions when life gets in the way.
 
-Gold serves one purpose: healing. If you've banked good days, you can cash them in to survive a stretch where life gets in the way.
+### Death = data loss
 
-### Death = Data Loss
+When your health hits zero you don't lose a cosmetic item. You lose a node: a task, a habit or a routine you set up because it mattered to you. Pick the one to sacrifice, or let fate pick at random. The further below zero you go, the more nodes you lose. Over-scope your life with too many nodes and your daily damage climbs, so the system keeps itself to what you can actually handle.
 
-When your health hits zero, you don't lose a cosmetic item. You lose a node — a task, a habit, a daily you set up because it mattered to you. And it stacks: the further below zero you go, the more nodes you lose.
+### Planning tools
 
-This creates a self-managing system: over-scope your life with too many nodes, and your daily damage increases, making death more likely. The system naturally constrains itself to what you can actually handle.
-
-Optional "Dante Must Die" mode randomizes which nodes get deleted on death.
-
-### Random Task Selection
-
-Highlight the tasks you want to focus on for the day, hit the random button, and Aries picks one for you. The gods have chosen.
-
-### Damage Preview
-
-The UI shows exactly how much damage you'll take today and how much health you'll have left tomorrow — so you can plan your day to survive.
+- **Random pick**: highlight the tasks you'd consider today and let Aries choose one.
+- **Damage preview**: see how much damage you'll take today and the health you'll wake up with tomorrow.
+- **Planner**: today, calendar, inbox and cleanup views for the tasks behind your nodes.
+- **Daily notes** and an activity log with charts for gold, habits and your most productive hours.
 
 ---
 
-## Tech Stack
+## Tech stack
 
 | Layer | Technology |
 |---|---|
-| Framework | Electron |
-| Frontend | React 18 + TypeScript |
-| UI Library | Radix UI + Tailwind CSS |
-| Database | SQLite (better-sqlite3) |
-| Charts | Recharts |
-| Forms | React Hook Form + Zod validation |
-| Build | Vite + electron-builder |
-| Packaging | .exe, .dmg, .zip |
+| Frontend | React 19, TypeScript 7, Vite 8 |
+| UI | Radix UI primitives, Tailwind CSS 4, lucide icons |
+| Charts | Recharts 3 |
+| Backend | Supabase: Postgres with row level security, magic-link auth |
 
-Originally built as a Firebase web app using Firebase Studio + Gemini, then refined with Cursor + Claude Sonnet 4.5. Later ported to a fully local Electron desktop architecture — Firestore replaced with SQLite, all cloud dependencies removed.
+Every table is owned by a Supabase Auth user and locked down with row level security, so the browser only ever holds a publishable key and can only reach the signed-in user's rows. The schema lives in [`supabase/migrations`](supabase/migrations).
 
 ---
 
-## Getting Started
+## Run it yourself
+
+You need Node 22+ and a free [Supabase](https://supabase.com) project.
 
 ```bash
-# Clone
-git clone https://github.com/astuka/aries-desktop.git
-cd aries-desktop
-
-# Install dependencies
+git clone https://github.com/astuka/aries.git
+cd aries
 npm install
 
-# Run in development mode
-npm run electron:dev
+# Create the tables in your Supabase project
+npx supabase link --project-ref <your-project-ref>
+npx supabase db push --remote
 
-# Build for production
-npm run electron:build
+# Point the app at your project (Project Settings -> API Keys)
+cp .env.example .env.local   # then fill in the two values
+
+npm run dev                  # http://localhost:5173
 ```
+
+In the Supabase dashboard, under **Authentication -> URL Configuration**, set the site URL to where you run Aries (e.g. `http://localhost:5173`) so magic links come back to the app. Sign-in links only go to existing users: create yours under **Authentication -> Users**, and leave new sign-ups off if the instance is just for you.
 
 ---
 
 ## Backstory
 
-Aries was born out of frustration with every existing todo app — Todoist, ClickUp, Notion, Obsidian, Habitica. Each had pieces I loved, but none had everything. The core inspiration was Habitica, the gamified RPG productivity app I used in high school and early college — but with deeper systems, a visual node map instead of a flat list, and real stakes (data loss) instead of cosmetic penalties.
+Aries came out of frustration with every existing todo app: Todoist, ClickUp, Notion, Obsidian, Habitica. Each had pieces I loved, but none had everything. The core inspiration was Habitica, the gamified RPG productivity app I used in high school and early college, but with deeper systems, a visual node map instead of a flat list, and real stakes instead of cosmetic penalties.
 
-Read the full "How I Built It" story on [Substack](https://astukari.substack.com/).
+It started as a Firebase web app, became a local-only Electron app ([aries-desktop](https://github.com/astuka/aries-desktop)), and is now back on the web with a Postgres backend.
 
-Watch the demo video on [YouTube](https://youtu.be/88iTptY1viE).
+- The "How I Built It" story on [Substack](https://astukari.substack.com/)
+- The demo video on [YouTube](https://youtu.be/88iTptY1viE)
 
 ---
 
 ## License
 
-MIT — free and open source. Pay nothing, use forever.
-
----
+[MIT](LICENSE). Free and open source.
 
 *Want to see more work like this? Visit [jacob-robinson.com](https://jacob-robinson.com) or join the [Discord](https://discord.gg/xh6meZFhH7).*
