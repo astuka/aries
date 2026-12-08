@@ -1,0 +1,85 @@
+/* Reviews desk: dark walnut table, teal drafting mat, photo prints. Pure CSS (no external textures). */
+.review-desk {
+  background-color: #2b1a10;
+  background-image:
+    radial-gradient(ellipse at 50% 45%, transparent 35%, rgba(0, 0, 0, 0.55) 100%),
+    repeating-linear-gradient(91deg, rgba(255, 220, 170, 0.035) 0 2px, transparent 2px 9px, rgba(0, 0, 0, 0.06) 9px 11px, transparent 11px 23px),
+    repeating-linear-gradient(89.3deg, rgba(0, 0, 0, 0.10) 0 1px, transparent 1px 37px),
+    linear-gradient(180deg, #3a2414 0%, #2e1c10 40%, #3b2515 70%, #2a190e 100%);
+}
+.review-mat {
+  background-color: hsl(188 30% 17%);
+  background-image:
+    linear-gradient(hsl(188 40% 60% / 0.10) 1px, transparent 1px),
+    linear-gradient(90deg, hsl(188 40% 60% / 0.10) 1px, transparent 1px),
+    linear-gradient(hsl(188 40% 60% / 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, hsl(188 40% 60% / 0.05) 1px, transparent 1px);
+  background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
+  box-shadow: inset 0 0 0 2px hsl(188 30% 28%), inset 0 0 60px rgba(0, 0, 0, 0.55), 0 14px 30px -12px rgba(0, 0, 0, 0.8);
+  border-radius: 14px;
+}
+.review-print {
+  background: #f6f1e6;
+  box-shadow: 0 2px 0 rgba(255, 255, 255, 0.6) inset, 0 30px 60px -18px rgba(0, 0, 0, 0.85), 0 6px 14px rgba(0, 0, 0, 0.35);
+  border-radius: 3px;
+}
+.review-caption {
+  font-family: 'Alegreya', serif;
+  font-style: italic;
+  color: #3b3127;
+}
+.review-text-editor {
+  background: rgba(0, 0, 0, 0.25);
+  outline: 2px dashed hsl(188 60% 60%);
+  border: none;
+  font-family: 'Alegreya', 'DejaVu Sans', Arial, sans-serif;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 2px 4px;
+  z-index: 30;
+}
+/* Small prints in the stack and piles */
+.review-card {
+  background: #f6f1e6;
+  padding: 6px 6px 18px;
+  border-radius: 2px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 10px 18px -8px rgba(0, 0, 0, 0.8), 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+.review-card img { display: block; width: 100%; height: 100%; object-fit: cover; background: #ccc; }
+.review-card-blank { background: repeating-linear-gradient(135deg, #d9d2c3 0 6px, #cfc7b6 6px 12px); width: 100%; height: 100%; }
+.review-tray {
+  background: linear-gradient(180deg, #4a2f1b, #3a2414);
+  box-shadow: inset 0 2px 0 rgba(255, 220, 170, 0.12), inset 0 -10px 18px rgba(0, 0, 0, 0.45), 0 10px 20px -10px rgba(0, 0, 0, 0.9);
+  border: 1px solid #1e120a;
+}
+.review-drawer {
+  background: linear-gradient(180deg, #5a3a22, #432a17 60%, #3a2414);
+  border: 1px solid #1c1009;
+  box-shadow: inset 0 1px 0 rgba(255, 220, 170, 0.18), 0 -12px 30px -10px rgba(0, 0, 0, 0.8);
+}
+.review-notepad {
+  background: hsl(var(--paper));
+  color: hsl(var(--paper-ink));
+  background-image: repeating-linear-gradient(180deg, transparent 0 27px, hsl(188 30% 50% / 0.18) 27px 28px);
+  box-shadow: 0 1px 0 hsl(var(--paper-edge)) inset, 0 20px 40px -16px rgba(0, 0, 0, 0.9);
+}
+.review-stamp {
+  font-family: var(--font-display);
+  letter-spacing: 0.08em;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+  transform: rotate(-8deg);
+  background: rgba(246, 241, 230, 0.8);
+}
+.review-key {
+  font-family: ui-monospace, monospace;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  opacity: 0.75;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-desk * { transition: none !important; }
+}
