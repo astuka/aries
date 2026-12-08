@@ -105,76 +105,66 @@
 }
 
 @layer base {
+  /* ── Aries "tabletop workshop" theme (2026-12-08) ─────────────────────────────
+     Warm ink background, paper surfaces, brass as the one shared accent.
+     Every view sets data-view on its root; --view-accent then gives it its own
+     secondary colour (see [data-view=...] below) without breaking cohesion. */
   :root {
-    /* Skill Tree Canvas inspired dark palette */
-    --background: 222 47% 11%; /* #0f172a - slate-900 */
-    --foreground: 210 40% 98%; /* slate-50 */
-    --card: 217 33% 17%; /* slate-800 */
-    --card-foreground: 210 40% 98%;
-    --popover: 217 33% 17%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217 91% 60%; /* blue-500 */
-    --primary-foreground: 0 0% 100%;
-    --secondary: 215 28% 17%; /* slate-700 */
-    --secondary-foreground: 210 40% 98%;
-    --muted: 215 28% 17%;
-    --muted-foreground: 215 20% 65%; /* slate-400 */
-    --accent: 217 91% 60%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 215 28% 17%;
-    --input: 215 28% 17%;
-    --ring: 217 91% 60%;
-    --chart-1: 220 70% 50%;
-    --chart-2: 160 60% 45%;
-    --chart-3: 30 80% 55%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
-    --radius: 0.8rem;
-    --sidebar-background: 222 47% 8%; /* darker than main bg */
-    --sidebar-foreground: 210 40% 95%;
-    --sidebar-primary: 217 91% 60%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 215 28% 17%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 215 28% 17%;
-    --sidebar-ring: 217 91% 60%;
+    --background: 30 14% 8%;          /* ink, warm near-black */
+    --foreground: 38 30% 90%;         /* bone */
+    --card: 30 12% 12%;               /* table top */
+    --card-foreground: 38 30% 90%;
+    --popover: 30 12% 13%;
+    --popover-foreground: 38 30% 90%;
+    --primary: 40 62% 56%;            /* brass */
+    --primary-foreground: 30 30% 8%;
+    --secondary: 30 10% 18%;
+    --secondary-foreground: 38 30% 90%;
+    --muted: 30 10% 16%;
+    --muted-foreground: 35 12% 62%;
+    --accent: 40 62% 56%;
+    --accent-foreground: 30 30% 8%;
+    --destructive: 4 66% 52%;
+    --destructive-foreground: 38 30% 96%;
+    --border: 30 10% 21%;
+    --input: 30 10% 21%;
+    --ring: 40 62% 56%;
+    --chart-1: 40 62% 56%;
+    --chart-2: 150 32% 45%;
+    --chart-3: 14 60% 52%;
+    --chart-4: 262 30% 62%;
+    --chart-5: 352 45% 48%;
+    --radius: 0.6rem;
+    --sidebar-background: 30 16% 6%;
+    --sidebar-foreground: 38 25% 86%;
+    --sidebar-primary: 40 62% 56%;
+    --sidebar-primary-foreground: 30 30% 8%;
+    --sidebar-accent: 30 10% 15%;
+    --sidebar-accent-foreground: 38 30% 92%;
+    --sidebar-border: 30 10% 15%;
+    --sidebar-ring: 40 62% 56%;
+
+    /* Workshop extras (use via var(): not Tailwind colours) */
+    --paper: 40 38% 88%;              /* parchment cards / pages */
+    --paper-ink: 28 30% 16%;          /* text on paper */
+    --paper-edge: 36 26% 70%;
+    --brass: 40 62% 56%;
+    --brass-dark: 36 55% 34%;
+    --felt: 150 30% 22%;
+    --view-accent: var(--brass);
+    --shadow-lift: 0 1px 0 hsl(0 0% 100% / 0.04) inset, 0 10px 24px -12px hsl(0 0% 0% / 0.7);
+    --shadow-drop: 0 18px 40px -14px hsl(0 0% 0% / 0.85);
+    --font-display: 'Alegreya SC', 'Alegreya', serif;
   }
-  .dark {
-    --background: 222 47% 11%;
-    --foreground: 210 40% 98%;
-    --card: 217 33% 17%;
-    --card-foreground: 210 40% 98%;
-    --popover: 217 33% 17%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 217 91% 60%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 215 28% 17%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 215 28% 17%;
-    --muted-foreground: 215 20% 65%;
-    --accent: 217 91% 60%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 215 28% 17%;
-    --input: 215 28% 17%;
-    --ring: 217 91% 60%;
-    --chart-1: 220 70% 50%;
-    --chart-2: 160 60% 45%;
-    --chart-3: 30 80% 55%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
-    --sidebar-background: 222 47% 8%;
-    --sidebar-foreground: 210 40% 95%;
-    --sidebar-primary: 217 91% 60%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 215 28% 17%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 215 28% 17%;
-    --sidebar-ring: 217 91% 60%;
-  }
+  .dark { /* same palette; the app is dark-only */ }
+
+  [data-view='factory']      { --view-accent: 18 62% 52%; }   /* rust / molten */
+  [data-view='deck']         { --view-accent: 150 34% 44%; }  /* card-table felt */
+  [data-view='library']      { --view-accent: 352 44% 46%; }  /* oxblood leather */
+  [data-view='schedule']     { --view-accent: 214 52% 58%; }  /* calendar royal blue */
+  [data-view='reviews']      { --view-accent: 188 38% 46%; }  /* drafting-table teal */
+  [data-view='skills']       { --view-accent: 268 42% 64%; }  /* sphere-grid crystal */
+  [data-view='achievements'] { --view-accent: 44 70% 58%; }   /* quest-book gold */
 }
 
 @layer base {
@@ -227,3 +217,19 @@
 .library-markdown blockquote { border-left: 3px solid rgb(71 85 105); padding-left: 0.75rem; color: rgb(148 163 184); }
 .library-markdown table { border-collapse: collapse; }
 .library-markdown th, .library-markdown td { border: 1px solid rgb(51 65 85); padding: 0.25rem 0.5rem; }
+
+/* Workshop utilities shared by every view */
+.paper { background: hsl(var(--paper)); color: hsl(var(--paper-ink)); box-shadow: 0 1px 0 hsl(var(--paper-edge)) inset, var(--shadow-lift); }
+.font-display { font-family: var(--font-display); letter-spacing: 0.04em; }
+.view-accent { color: hsl(var(--view-accent)); }
+.bg-view-accent { background: hsl(var(--view-accent)); }
+.border-view-accent { border-color: hsl(var(--view-accent)); }
+.workshop-surface {
+  background:
+    radial-gradient(ellipse at 50% -10%, hsl(var(--view-accent) / 0.10), transparent 60%),
+    hsl(var(--background));
+}
+.tactile { transition: transform 120ms ease, box-shadow 120ms ease; }
+.tactile:hover { transform: translateY(-1px); box-shadow: var(--shadow-drop); }
+.tactile:active { transform: translateY(1px) scale(0.99); }
+@media (prefers-reduced-motion: reduce) { .tactile, .tactile:hover, .tactile:active { transition: none; transform: none; } }

@@ -6,6 +6,9 @@
 // app (Settings -> Agent access). Only token hashes are stored.
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { TOOLS, type Ctx, ToolError } from './tools.ts';
+// View-specific tool modules (each exports a Tool[]; they import helpers from tools.ts, so they load after it).
+import { EXTRA_TOOLS } from './tools-ext.ts';
+for (const t of EXTRA_TOOLS) if (!TOOLS.some((x) => x.name === t.name)) TOOLS.push(t);
 
 const SERVER_INFO = { name: 'aries', version: '0.4.0' };
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];

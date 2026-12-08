@@ -49,3 +49,6 @@ firestore-debug.log
 # supabase local state
 supabase/.temp/
 supabase/.branches/
+
+# Licensed/third-party art used only by the private deployment (never commit; vetted per ASSETS.md)
+public/private/

@@ -21,7 +21,7 @@ export function AppSidebar() {
     <Sidebar collapsible="icon">
       <SidebarRail />
       <SidebarHeader>
-        <div className="mb-4">
+        <div className={state === 'collapsed' ? 'mb-2 flex justify-center' : 'mb-2'}>
             <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
                     <Stars className="h-8 w-8 text-primary shrink-0" />
@@ -33,12 +33,12 @@ export function AppSidebar() {
         </div>
         <SearchButton />
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="pt-1">
         <SidebarNav />
       </SidebarContent>
       <SidebarFooter>
         <Separator className="my-2" />
-        <div className="px-2 pb-2 space-y-2">
+        <div className={state === 'collapsed' ? 'pb-2 space-y-2' : 'px-2 pb-2 space-y-2'}>
           <PotentialDamageCalculator />
           <FinalHealthCalculator />
         </div>

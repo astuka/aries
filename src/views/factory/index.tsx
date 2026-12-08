@@ -1,0 +1,8 @@
+// Factory view (placeholder until the redesign lands). Root sets data-view so --view-accent applies.
+export function FactoryView() {
+  return (
+    <div data-view="factory" className="workshop-surface flex h-full w-full items-center justify-center">
+      <h1 className="font-display text-3xl view-accent">Factory</h1>
+    </div>
+  );
+}

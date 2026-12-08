@@ -4,18 +4,18 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2';
 export type Ctx = { db: SupabaseClient; userId: string; agentName: string };
 export class ToolError extends Error {}
 
-type NodeType = 'goal' | 'skill' | 'routine' | 'task' | 'habit';
-type Node = {
+export type NodeType = 'goal' | 'skill' | 'routine' | 'task' | 'habit';
+export type Node = {
   id: string; type: NodeType; x: number; y: number; label: string; checked: boolean;
   url?: string | null; lastResetCount?: number | null; streak?: number; highlighted?: boolean;
   resetsSinceLastCompletion?: number | null; checkedThisReset?: boolean; timesCheckedThisReset?: number;
   status?: string | null; sourceId?: string | null;
   [key: string]: unknown;
 };
-type Edge = { id: string; source: string; target: string };
-type Tree = { nodes: Record<string, Node>; edges: Record<string, Edge>; textBoxes?: Record<string, unknown>; resetCount?: number; [k: string]: unknown };
+export type Edge = { id: string; source: string; target: string };
+export type Tree = { nodes: Record<string, Node>; edges: Record<string, Edge>; textBoxes?: Record<string, unknown>; resetCount?: number; [k: string]: unknown };
 
-type Tool = {
+export type Tool = {
   name: string;
   title: string;
   description: string;
@@ -31,7 +31,7 @@ const NODE_STATUSES = ['in_progress', 'blocked', 'too_vague', 'on_hold', 'contin
 
 // ---------- helpers ----------
 
-function str(args: Record<string, unknown>, key: string, opts: { required?: boolean; max?: number } = {}) {
+export function str(args: Record<string, unknown>, key: string, opts: { required?: boolean; max?: number } = {}) {
   const v = args[key];
   if (v === undefined || v === null || v === '') {
     if (opts.required) throw new ToolError(`"${key}" is required`);
@@ -43,14 +43,14 @@ function str(args: Record<string, unknown>, key: string, opts: { required?: bool
   return s;
 }
 
-function oneOf<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[], required = false) {
+export function oneOf<T extends string>(args: Record<string, unknown>, key: string, allowed: readonly T[], required = false) {
   const v = str(args, key, { required });
   if (v === undefined) return undefined;
   if (!allowed.includes(v as T)) throw new ToolError(`"${key}" must be one of: ${allowed.join(', ')}`);
   return v as T;
 }
 
-function url(args: Record<string, unknown>, key = 'url') {
+export function url(args: Record<string, unknown>, key = 'url') {
   const v = str(args, key, { max: 2000 });
   if (v === undefined) return undefined;
   try {
@@ -62,12 +62,12 @@ function url(args: Record<string, unknown>, key = 'url') {
   }
 }
 
-function check<T>(res: { data: T; error: { message: string } | null }): T {
+export function check<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
   return res.data;
 }
 
-async function loadTree(ctx: Ctx) {
+export async function loadTree(ctx: Ctx) {
   const row = check(await ctx.db.from('skill_tree').select('data, updated_at').eq('user_id', ctx.userId).maybeSingle());
   const data = (row?.data ?? {}) as Tree;
   return {
@@ -77,7 +77,7 @@ async function loadTree(ctx: Ctx) {
 }
 
 /** Read-modify-write the tree with compare-and-swap on updated_at, so a concurrent save from the app is never silently overwritten. */
-async function mutateTree<R>(ctx: Ctx, fn: (tree: Tree) => R): Promise<R> {
+export async function mutateTree<R>(ctx: Ctx, fn: (tree: Tree) => R): Promise<R> {
   for (let attempt = 0; attempt < 5; attempt++) {
     const { tree, updatedAt } = await loadTree(ctx);
     const result = fn(tree);
@@ -131,7 +131,7 @@ function isDone(tree: Tree, n: Node) {
   return Boolean(n.checked);
 }
 
-function publicNode(tree: Tree, n: Node, parent?: string | null) {
+export function publicNode(tree: Tree, n: Node, parent?: string | null) {
   return {
     id: n.id,
     type: n.type,
@@ -193,7 +193,7 @@ function placeNode(tree: Tree, parentId?: string) {
   return { x: p.x + 200, y: p.y + 200 };
 }
 
-function requireNode(tree: Tree, id: string | undefined, what = 'node_id') {
+export function requireNode(tree: Tree, id: string | undefined, what = 'node_id') {
   if (!id) throw new ToolError(`"${what}" is required`);
   const n = tree.nodes[id];
   if (!n) throw new ToolError(`No node with id ${id}. Use get_tree to find ids.`);
@@ -204,7 +204,7 @@ function edgeBetween(tree: Tree, a: string, b: string) {
   return Object.values(tree.edges).find((e) => (e.source === a && e.target === b) || (e.source === b && e.target === a));
 }
 
-function todoOut(row: Record<string, unknown>) {
+export function todoOut(row: Record<string, unknown>) {
   return {
     id: row.id, title: row.title, completed: Boolean(row.completed),
     ...(row.due_date ? { due: isoToLocal(String(row.due_date)) } : {}),
@@ -221,7 +221,7 @@ function todoOut(row: Record<string, unknown>) {
 }
 
 // Dates/times are read and shown in the user's zone (the app stores local wall time as a UTC ISO string).
-const TZ = Deno.env.get('ARIES_TZ') || 'America/Los_Angeles';
+export const TZ = Deno.env.get('ARIES_TZ') || 'America/Los_Angeles';
 
 /** Offset of TZ from UTC (minutes) at the given instant. */
 function tzOffsetMinutes(at: Date): number {
@@ -233,7 +233,7 @@ function tzOffsetMinutes(at: Date): number {
 }
 
 /** 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM' (wall time in TZ) -> UTC ISO string. Date-only = local midnight (no time). */
-function localToIso(v: string): string {
+export function localToIso(v: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(v.trim());
   if (!m) throw new ToolError('"due_date" must be YYYY-MM-DD or YYYY-MM-DDTHH:MM (local time, ' + TZ + ')');
   const [y, mo, d, h, mi] = [+m[1], +m[2], +m[3], +(m[4] ?? 0), +(m[5] ?? 0)];
@@ -244,7 +244,7 @@ function localToIso(v: string): string {
 }
 
 /** UTC ISO -> 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM' in TZ (time only when it is not midnight). */
-function isoToLocal(iso: string): string {
+export function isoToLocal(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return iso;
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso; // legacy date-only rows
@@ -269,7 +269,7 @@ function recurrence(args: Record<string, unknown>) {
 }
 
 /** Resolve a context name (case-insensitive) to the stored name, creating it like the app does. 'Delay' is the app's own. */
-async function ensureContext(ctx: Ctx, name: string): Promise<{ context: string; context_id: string }> {
+export async function ensureContext(ctx: Ctx, name: string): Promise<{ context: string; context_id: string }> {
   if (name.toLowerCase() === 'delay') throw new ToolError('"Delay" is managed by the app.');
   const rows = check(await ctx.db.from('contexts').select('id,name').eq('user_id', ctx.userId)) as { id: string; name: string }[];
   const hit = rows.find((r) => r.name.toLowerCase() === name.toLowerCase());
@@ -279,15 +279,15 @@ async function ensureContext(ctx: Ctx, name: string): Promise<{ context: string;
   return { context: name, context_id: id };
 }
 
-const S = {
+export const S = {
   str: (description: string) => ({ type: 'string', description }),
   enum: (values: readonly string[], description: string) => ({ type: 'string', enum: values, description }),
   bool: (description: string) => ({ type: 'boolean', description }),
 };
-const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
-const READ = { readOnlyHint: true, openWorldHint: false };
-const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
-const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+export const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+export const READ = { readOnlyHint: true, openWorldHint: false };
+export const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+export const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
 
 
@@ -320,7 +320,7 @@ function nextDueIso(iso: string, rec: string): string {
   return localToIso(time === '00:00' ? out.slice(0, 10) : `${out.slice(0, 10)}T${out.slice(11, 16)}`);
 }
 
-async function findTodo(ctx: Ctx, id: string) {
+export async function findTodo(ctx: Ctx, id: string) {
   const rows = check(await ctx.db.from('todos').select('*').eq('user_id', ctx.userId).eq('id', id).limit(1)) as Record<string, unknown>[];
   if (!rows.length) throw new ToolError(`No todo with id ${id}. Use search_todos or list_todos.`);
   return rows[0];
@@ -331,7 +331,7 @@ const NOTE_KINDS = ['note', 'doc', 'reference', 'skill', 'log'] as const;
 const LINK_TYPES = ['todo', 'node', 'note', 'url'] as const;
 const NOTE_COLS = 'id,slug,title,body,kind,tags,context,visibility,source,pinned,archived_at,created_at,updated_at,updated_by,version';
 
-function tags(args: Record<string, unknown>, key = 'tags') {
+export function tags(args: Record<string, unknown>, key = 'tags') {
   const v = args[key];
   if (v === undefined || v === null) return undefined;
   const list = Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : null;
@@ -343,7 +343,7 @@ function tags(args: Record<string, unknown>, key = 'tags') {
 
 /** Text fields may arrive base64-encoded (body_encoding: "base64"), because Supabase's edge firewall blocks some
  *  legitimate content (code samples such as require('fs')...) in plain JSON bodies. */
-function decodeText(args: Record<string, unknown>, key: string) {
+export function decodeText(args: Record<string, unknown>, key: string) {
   if (args.body_encoding !== 'base64' || typeof args[key] !== 'string') return;
   try {
     const bin = atob(String(args[key]).replace(/\s+/g, ''));
@@ -353,7 +353,7 @@ function decodeText(args: Record<string, unknown>, key: string) {
   }
 }
 
-function slugify(text: string) {
+export function slugify(text: string) {
   return text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'note';
 }
 
