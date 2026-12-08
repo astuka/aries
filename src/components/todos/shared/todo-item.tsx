@@ -119,7 +119,9 @@ export function TodoItem({
                             <div className="flex items-center gap-1">
                                 <Repeat className="h-4 w-4" />
                                 <span>{recurrenceLabel(todo.recurrence)}</span>
-                                {(() => {
+                                {todo.recurrence === 'repeatable' ? (
+                                    <span className="text-xs font-semibold">played {todo.timesCompleted ?? 0}×</span>
+                                ) : (() => {
                                     const streak = calculateTodoStreak(todo, activityLogs);
                                     const streakText = getStreakDisplayText(streak);
                                     const streakColorClass = getStreakColorClass(streak);

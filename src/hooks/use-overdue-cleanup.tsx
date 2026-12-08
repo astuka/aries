@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useTodos } from './use-todos';
 import { useToast } from './use-toast';
+import { isRepeatable } from '@/lib/recurrence';
 
 export function useOverdueCleanup() {
   const { todos, updateTodo, isLoading } = useTodos();
@@ -17,6 +18,7 @@ export function useOverdueCleanup() {
 
     const overdueTasks = todos.filter(todo => {
       if (todo.completed) return false;
+      if (isRepeatable(todo.recurrence)) return false; // do-anytime cards are never overdue
       const dueDate = todo.dueDate ? new Date(todo.dueDate) : null;
       if (!dueDate) return false;
       return dueDate < today;
