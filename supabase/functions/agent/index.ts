@@ -7,7 +7,7 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { TOOLS, type Ctx, ToolError } from './tools.ts';
 
-const SERVER_INFO = { name: 'aries', version: '0.3.0' };
+const SERVER_INFO = { name: 'aries', version: '0.4.0' };
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 const admin: SupabaseClient = createClient(
@@ -16,10 +16,17 @@ const admin: SupabaseClient = createClient(
   { auth: { persistSession: false, autoRefreshToken: false } },
 );
 
+const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!.replace(/\/$/, '');
+const ISSUER = `${SUPABASE_URL}/auth/v1`;
+// Public URLs as callers see them (SUPABASE_URL is the project's public URL on hosted Supabase).
+const FUNCTION_URL = `${SUPABASE_URL}/functions/v1/agent`;
+const RESOURCE_METADATA_URL = `${FUNCTION_URL}/.well-known/oauth-protected-resource`;
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, content-type, mcp-protocol-version, mcp-session-id',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Expose-Headers': 'www-authenticate',
 };
 
 function json(body: unknown, status = 200) {
@@ -31,19 +38,61 @@ async function sha256Hex(text: string) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const clientNames = new Map<string, string>();
+async function oauthClientName(clientId: string) {
+  if (clientNames.has(clientId)) return clientNames.get(clientId)!;
+  let name = `oauth client ${clientId.slice(0, 8)}`;
+  try {
+    // deno-lint-ignore no-explicit-any
+    const { data } = await (admin.auth.admin as any).oauth.getClient(clientId);
+    if (data?.client_name) name = `${data.client_name} (oauth)`;
+  } catch { /* name stays generic */ }
+  clientNames.set(clientId, name);
+  return name;
+}
+
 async function authenticate(req: Request): Promise<Ctx | null> {
   const header = req.headers.get('authorization') ?? '';
   const token = header.replace(/^Bearer\s+/i, '').trim();
-  if (!/^aries_[A-Za-z0-9]{32,64}$/.test(token)) return null;
-  const { data } = await admin
-    .from('agent_tokens')
-    .select('id, user_id, name, revoked_at')
-    .eq('token_hash', await sha256Hex(token))
-    .maybeSingle();
-  if (!data || data.revoked_at) return null;
-  // Best effort; never block the request on this.
-  admin.from('agent_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', data.id).then(() => {});
-  return { db: admin, userId: data.user_id, agentName: data.name };
+  if (/^aries_[A-Za-z0-9]{32,64}$/.test(token)) {
+    const { data } = await admin
+      .from('agent_tokens')
+      .select('id, user_id, name, revoked_at')
+      .eq('token_hash', await sha256Hex(token))
+      .maybeSingle();
+    if (!data || data.revoked_at) return null;
+    // Best effort; never block the request on this.
+    admin.from('agent_tokens').update({ last_used_at: new Date().toISOString() }).eq('id', data.id).then(() => {});
+    return { db: admin, userId: data.user_id, agentName: data.name };
+  }
+  // OAuth access token from Supabase Auth's OAuth server. Only tokens issued to an OAuth client
+  // (client_id claim) are accepted here; ordinary app session tokens are not agent credentials.
+  if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token)) {
+    try {
+      // getClaims verifies the signature against the project's JWKS (asymmetric keys) and checks exp.
+      const { data, error } = await admin.auth.getClaims(token);
+      if (error || !data?.claims) return null;
+      const payload = data.claims as Record<string, unknown>;
+      const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+      if (payload.iss !== ISSUER || !aud.includes('authenticated')) return null;
+      const clientId = typeof payload.client_id === 'string' ? payload.client_id : null;
+      if (!clientId || typeof payload.sub !== 'string' || payload.role !== 'authenticated') return null;
+      return { db: admin, userId: payload.sub, agentName: await oauthClientName(clientId) };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function unauthorized() {
+  return new Response(JSON.stringify({ error: 'Missing, invalid or revoked token. Create one in Aries: Settings -> Agent access, or connect with OAuth.' }), {
+    status: 401,
+    headers: {
+      ...CORS, 'Content-Type': 'application/json',
+      'WWW-Authenticate': `Bearer error="invalid_token", resource_metadata="${RESOURCE_METADATA_URL}"`,
+    },
+  });
 }
 
 async function callTool(ctx: Ctx, name: string, args: Record<string, unknown>) {
@@ -109,10 +158,19 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^.*\/agent/, '') || '/';
 
-  const ctx = await authenticate(req);
-  if (!ctx) {
-    return json({ error: 'Missing, invalid or revoked token. Create one in Aries: Settings -> Agent access.' }, 401);
+  // OAuth discovery (RFC 9728), public. Also answer the path-suffixed form some clients try.
+  if (req.method === 'GET' && /^\/\.well-known\/oauth-protected-resource(\/mcp)?$/.test(path)) {
+    return json({
+      resource: `${FUNCTION_URL}/mcp`,
+      authorization_servers: [ISSUER],
+      bearer_methods_supported: ['header'],
+      scopes_supported: ['openid', 'email', 'profile'],
+      resource_name: 'Aries',
+    });
   }
+
+  const ctx = await authenticate(req);
+  if (!ctx) return unauthorized();
 
   try {
     if (path === '/mcp') {

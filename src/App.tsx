@@ -12,8 +12,18 @@ import { Toaster } from '@/components/ui/toaster';
 import { DashboardPage } from '@/pages/dashboard';
 import { AuthGate } from '@/components/auth/auth-gate';
 import { NoteLinksProvider } from '@/hooks/use-note-links';
+import { OAuthConsent } from '@/components/auth/oauth-consent';
 
 export function App() {
+  // OAuth consent (Supabase OAuth server -> /oauth/consent?authorization_id=...): sign in, then approve/deny.
+  if (window.location.pathname.startsWith('/oauth/consent')) {
+    return (
+      <>
+        <AuthGate><OAuthConsent /></AuthGate>
+        <Toaster />
+      </>
+    );
+  }
   return (
     <>
     <AuthGate>

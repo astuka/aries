@@ -40,6 +40,25 @@ Remote MCP (any client that supports HTTP servers with headers):
 }
 ```
 
+### OAuth (claude.ai custom connectors and other MCP clients)
+
+The endpoint also accepts OAuth access tokens from Supabase Auth's OAuth 2.1 server, so clients that
+implement the MCP authorization spec need only the URL:
+
+- Unauthenticated calls get `401` with `WWW-Authenticate: Bearer resource_metadata="…/agent/.well-known/oauth-protected-resource"`.
+- That metadata names `https://<project-ref>.supabase.co/auth/v1` as the authorization server, which supports
+  dynamic client registration and PKCE (S256).
+- The user signs in to Aries and approves the client on `/oauth/consent` (Site URL + authorization path).
+  The page warns when the redirect isn't a known Claude address.
+- Only tokens issued to an OAuth client (`client_id` claim) are accepted; ordinary app sessions are not agent credentials.
+
+Setup (self-hosters): Authentication > OAuth Server: enable, authorization path `/oauth/consent`, allow dynamic
+registration. The project must sign JWTs with an asymmetric key (ES256/RS256). Your static host must serve the app
+on `/oauth/consent` (see `vercel.json` rewrites; the Vite `base` is absolute for this reason).
+
+In claude.ai: Settings > Connectors > Add custom connector, paste the MCP URL, choose OAuth with automatic
+registration, then approve on the consent screen.
+
 Clients that only run local (stdio) servers can use the CLI as a bridge, which also keeps the token out of the client's config:
 
 ```json
@@ -68,11 +87,17 @@ node cli/aries.mjs add_inbox_item --name "Try a climbing gym" --node_category ro
 | `get_overview` | Health, gold, reset count, node counts, pending tasks/routines, highlighted nodes, inbox and todo counts |
 | `get_tree` | The tree as an outline (default) or JSON with `parent_id`s |
 | `add_node` | Add a goal/skill/task/routine/habit under a parent; positioned automatically |
-| `update_node` | Rename, retype, set the URL, highlight for today |
-| `delete_node` | Delete a node and its edges |
+| `update_node` | Rename, retype, set the URL or Star Map status, highlight for today |
+| `complete_node` / `uncomplete_node` | Check a node off / undo (no gold or health effects from agents) |
+| `archive_node` / `list_archived_nodes` / `restore_node` | Remove a node + its edges into an archive table, and bring it back |
+| `delete_node` | Delete a node and its edges (prefer archive_node) |
 | `connect_nodes` / `disconnect_nodes` | Edit edges |
 | `list_inbox` / `add_inbox_item` / `delete_inbox_item` | The inbox of not-yet-placed ideas |
-| `list_todos` / `add_todo` / `update_todo` / `delete_todo` | The planner |
+| `list_todos` / `add_todo` / `update_todo` / `delete_todo` | The planner (todos have context, due date/time, recurrence) |
+| `complete_todo` / `uncomplete_todo` | Mark done (recurring todos move to the next date) / undo |
+| `archive_todo` / `unarchive_todo` | Hide from the app but keep in the database / restore |
+| `search_todos` | Ranked full-text search over todos |
+| `search_library` / `get_note` / `add_note` / `update_note` / `note_history` / `link_note` / `list_tags` | The Library (notes with revisions and links) |
 | `recent_activity` | Latest activity log entries |
 
 ## Deploying the function (self-hosters)
@@ -82,4 +107,5 @@ npx supabase db push --remote
 npx supabase functions deploy agent --no-verify-jwt --use-api
 ```
 
-`--no-verify-jwt` is needed because agents authenticate with Aries tokens, not Supabase JWTs; the function checks the token itself.
+`--no-verify-jwt` is needed because agents authenticate with Aries tokens or OAuth tokens that the function verifies
+itself, and the OAuth discovery document must be reachable without a token.

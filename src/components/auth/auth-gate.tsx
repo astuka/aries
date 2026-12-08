@@ -34,7 +34,7 @@ function SignIn() {
     setError(null);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: window.location.origin },
+      options: { redirectTo: window.location.href }, // keep the path (e.g. /oauth/consent?authorization_id=...)
     });
     if (error) setError(error.message);
   }
@@ -45,7 +45,7 @@ function SignIn() {
     setError(null);
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: window.location.origin, shouldCreateUser: false },
+      options: { emailRedirectTo: window.location.href, shouldCreateUser: false },
     });
     if (error) {
       setError(error.message);
