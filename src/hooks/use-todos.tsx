@@ -7,7 +7,7 @@ import {
   useCallback,
 } from 'react';
 import type { Todo } from '@/lib/types';
-import { getDb } from '@/lib/database';
+import { getDb, subscribeToChanges } from '@/lib/database';
 
 interface TodosContextType {
   todos: Todo[];
@@ -89,6 +89,23 @@ export function TodosProvider({ children }: { children: ReactNode }) {
       }
     }
     loadTodos();
+  }, []);
+
+  // Live sync: reload when rows change elsewhere (agents, CLI, other devices).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribeToChanges('todos', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const rows = await getDb().getAll('todos');
+          setTodos(rows.map(dbRowToTodo));
+        } catch (error) {
+          console.error('Failed to refresh todos:', error);
+        }
+      }, 400);
+    });
+    return () => { if (timer) clearTimeout(timer); unsubscribe(); };
   }, []);
 
   const addTodo = useCallback(

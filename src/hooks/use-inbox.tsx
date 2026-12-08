@@ -7,7 +7,7 @@ import {
   useCallback,
 } from 'react';
 import type { InboxItem, SkillNodeType } from '@/lib/types';
-import { getDb } from '@/lib/database';
+import { getDb, subscribeToChanges } from '@/lib/database';
 
 interface InboxContextType {
   items: InboxItem[];
@@ -51,6 +51,23 @@ export function InboxProvider({ children }: { children: ReactNode }) {
       }
     }
     loadInbox();
+  }, []);
+
+  // Live sync: reload when rows change elsewhere (agents, CLI, other devices).
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = subscribeToChanges('inbox', () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const rows = await getDb().getAll('inbox');
+          setItems(rows.map(dbRowToInboxItem).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()));
+        } catch (error) {
+          console.error('Failed to refresh inbox:', error);
+        }
+      }, 400);
+    });
+    return () => { if (timer) clearTimeout(timer); unsubscribe(); };
   }, []);
 
   const addItem = useCallback(

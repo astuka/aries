@@ -30,6 +30,8 @@ const TABLES = new Set([
   'daily_notes', 'life_compass', 'inbox',
 ]);
 const PAGE = 1000; // PostgREST max_rows
+// Identifies this browser tab's writes so realtime echoes of them can be ignored.
+export const CLIENT_WRITER = `app:${crypto.randomUUID().slice(0, 8)}`;
 const EMPTY_TREE = { nodes: {}, edges: {}, textBoxes: {}, resetCount: 0 };
 
 type ErrorListener = (message: string) => void;
@@ -129,7 +131,7 @@ const supabaseDb: DatabaseAPI = {
 
   async saveSkillTree(data) {
     check(
-      await supabase.from('skill_tree').upsert({ user_id: await userId(), data, updated_at: new Date().toISOString() }),
+      await supabase.from('skill_tree').upsert({ user_id: await userId(), data, last_writer: CLIENT_WRITER }),
       'save skill tree',
     );
   },
@@ -177,4 +179,23 @@ const supabaseDb: DatabaseAPI = {
 
 export function getDb(): DatabaseAPI {
   return supabaseDb;
+}
+
+/**
+ * Call `onChange` when rows in `table` change from somewhere other than this tab
+ * (an agent, the CLI, another device). Returns an unsubscribe function.
+ */
+export function subscribeToChanges(
+  table: 'skill_tree' | 'todos' | 'inbox' | 'user_profile',
+  onChange: (row: Record<string, unknown>) => void,
+): () => void {
+  const channel = supabase
+    .channel(`sync:${table}:${crypto.randomUUID().slice(0, 6)}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
+      const row = (payload.new && Object.keys(payload.new).length ? payload.new : payload.old) as Record<string, unknown>;
+      if (table === 'skill_tree' && row.last_writer === CLIENT_WRITER) return;
+      onChange(row);
+    })
+    .subscribe();
+  return () => { supabase.removeChannel(channel); };
 }

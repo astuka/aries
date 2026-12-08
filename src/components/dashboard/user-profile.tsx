@@ -11,7 +11,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { Settings, Eraser, History, Bug, LogOut } from 'lucide-react';
+import { Settings, Eraser, History, Bug, LogOut, KeyRound } from 'lucide-react';
+import { AgentAccessDialog } from "./agent-access-dialog";
 import { signOut } from "@/components/auth/auth-gate";
 import { useUser } from "@/hooks/use-user";
 import { Skeleton } from "../ui/skeleton";
@@ -27,6 +28,7 @@ export function UserProfile() {
   const { toast } = useToast();
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [debugModalOpen, setDebugModalOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
 
   const handleResetDecay = () => {
     try {
@@ -84,6 +86,10 @@ export function UserProfile() {
               <Bug className="mr-2 h-4 w-4" />
               <span>Decay/Neglect Debug</span>
             </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setAgentOpen(true)}>
+              <KeyRound className="mr-2 h-4 w-4" />
+              <span>Agent access</span>
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => signOut()}>
               <LogOut className="mr-2 h-4 w-4" />
@@ -93,6 +99,7 @@ export function UserProfile() {
         </DropdownMenu>
         <SnapshotsDialog open={snapshotsOpen} onOpenChange={setSnapshotsOpen} />
         <DecayNeglectDebugModal open={debugModalOpen} onOpenChange={setDebugModalOpen} />
+      <AgentAccessDialog open={agentOpen} onOpenChange={setAgentOpen} />
       </>
     );
   }
@@ -127,6 +134,10 @@ export function UserProfile() {
               <Bug className="mr-2 h-4 w-4" />
               Decay/Neglect Debug
             </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setAgentOpen(true)}>
+              <KeyRound className="mr-2 h-4 w-4" />
+              <span>Agent access</span>
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={() => signOut()}>
               <LogOut className="mr-2 h-4 w-4" />
@@ -137,6 +148,7 @@ export function UserProfile() {
       </div>
       <SnapshotsDialog open={snapshotsOpen} onOpenChange={setSnapshotsOpen} />
       <DecayNeglectDebugModal open={debugModalOpen} onOpenChange={setDebugModalOpen} />
+      <AgentAccessDialog open={agentOpen} onOpenChange={setAgentOpen} />
     </>
   );
 }

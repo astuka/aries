@@ -58,5 +58,8 @@
   },
   "description": "A gamified productivity system with real stakes: tasks have health bars, habits build a skill tree, and death means losing data.",
   "license": "MIT",
-  "type": "module"
+  "type": "module",
+  "bin": {
+    "aries": "cli/aries.mjs"
+  }
 }

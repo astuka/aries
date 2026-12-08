@@ -41,6 +41,10 @@ When your health hits zero you don't lose a cosmetic item. You lose a node: a ta
 - **Planner**: today, calendar, inbox and cleanup views for the tasks behind your nodes.
 - **Daily notes** and an activity log with charts for gold, habits and your most productive hours.
 
+### Agent access
+
+Aries has an agent API: an MCP server and a zero-dependency CLI, so AI agents can read your tree, plan your day with you, file ideas into the inbox and build out branches. Each agent gets its own revocable token, changes show up live in the open app, and checking things off stays with you. See [docs/agents.md](docs/agents.md).
+
 ---
 
 ## Tech stack
@@ -50,7 +54,7 @@ When your health hits zero you don't lose a cosmetic item. You lose a node: a ta
 | Frontend | React 19, TypeScript 7, Vite 8 |
 | UI | Radix UI primitives, Tailwind CSS 4, lucide icons |
 | Charts | Recharts 3 |
-| Backend | Supabase: Postgres with row level security, magic-link auth |
+| Backend | Supabase: Postgres with row level security, magic-link auth, realtime, an edge function for the agent API |
 
 Every table is owned by a Supabase Auth user and locked down with row level security, so the browser only ever holds a publishable key and can only reach the signed-in user's rows. The schema lives in [`supabase/migrations`](supabase/migrations).
 
@@ -73,7 +77,12 @@ npx supabase db push --remote
 cp .env.example .env.local   # then fill in the two values
 
 npm run dev                  # http://localhost:5173
+
+# Optional: the agent API (see docs/agents.md)
+npx supabase functions deploy agent --no-verify-jwt --use-api
 ```
+
+To host it, `npm run build` produces a static site in `dist/` for any static host. `scripts/deploy-vercel.sh` uploads it to Vercel without linking the project to your Git repo.
 
 In the Supabase dashboard, under **Authentication -> URL Configuration**, set the site URL to where you run Aries (e.g. `http://localhost:5173`) so magic links come back to the app. Sign-in links only go to existing users: create yours under **Authentication -> Users**, and leave new sign-ups off if the instance is just for you.
 

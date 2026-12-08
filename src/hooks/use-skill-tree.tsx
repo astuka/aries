@@ -17,7 +17,7 @@ import type {
   SkillTreeSnapshot,
   SkillNodeCompact,
 } from '@/lib/types';
-import { getDb } from '@/lib/database';
+import { getDb, subscribeToChanges } from '@/lib/database';
 import { useUser } from '@/hooks/use-user';
 import { useToast } from '@/hooks/use-toast';
 
@@ -184,6 +184,26 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
       }
     }
     loadData();
+  }, []);
+
+  // Live sync: apply skill tree changes made elsewhere (agents, CLI, other devices).
+  useEffect(() => {
+    return subscribeToChanges('skill_tree', (row) => {
+      const parsed = row.data as SkillTreeData | undefined;
+      if (!parsed) return;
+      // A pending debounced save holds stale data; drop it so it can't overwrite the newer tree.
+      if (saveTimeoutRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+      }
+      setData({
+        ...parsed,
+        nodes: parsed.nodes || {},
+        edges: parsed.edges || {},
+        textBoxes: parsed.textBoxes || {},
+        resetCount: parsed.resetCount ?? 0,
+      });
+    });
   }, []);
 
   const pendingTasksAndRoutines = useMemo(() => {
