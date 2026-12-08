@@ -190,6 +190,15 @@ export interface SkillNode {
   // Star Map state; any value parks the node (no damage/decay). Optional Miro source id.
   status?: SkillNodeStatus | null;
   sourceId?: string | null;
+  // achievements fields (Achievements quest map; all optional, the Star Map ignores them)
+  questX?: number; // grid cells, relative to the chapter hub
+  questY?: number;
+  questIcon?: string; // lucide icon key from views/achievements/icons.tsx
+  questShape?: 'square' | 'hex' | 'circle' | 'diamond';
+  questSize?: 'sm' | 'md' | 'lg';
+  questChapter?: string; // skill node id the quest is filed under (overrides graph-derived chapter)
+  questDescription?: string;
+  questRequires?: string[]; // explicit dependency direction set on the map (node ids this quest requires)
 }
 
 export interface SkillEdge {
