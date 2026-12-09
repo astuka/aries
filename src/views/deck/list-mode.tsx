@@ -5,14 +5,14 @@ import { useSkillTree } from '@/hooks/use-skill-tree';
 import type { Deck } from './model';
 import { suitFor } from './model';
 
-export function ListMode({ decks, query }: { decks: Deck[]; query: string }) {
+export function ListMode({ decks, query, topPad = 80 }: { decks: Deck[]; query: string; topPad?: number }) {
   const { toggleNodeCheck } = useSkillTree();
   const q = query.trim().toLowerCase();
   const shown = decks
     .map((d) => ({ ...d, cards: q ? d.cards.filter((c) => `${c.title} ${c.description ?? ''}`.toLowerCase().includes(q)) : d.cards }))
     .filter((d) => d.cards.length);
   return (
-    <div className="absolute inset-0 overflow-y-auto px-4 pb-16 pt-20 md:px-10">
+    <div className="deck-list-scroll absolute inset-0 overflow-y-auto px-3 sm:px-4 md:px-10" style={{ paddingTop: topPad }}>
       <div className="mx-auto max-w-4xl space-y-6">
         {shown.length === 0 && <p className="deck-list-empty paper rounded-lg p-6 text-center">{q ? 'No cards match.' : 'No undated tasks.'}</p>}
         {shown.map((d) => {
