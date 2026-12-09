@@ -1,7 +1,7 @@
 /* Reviews desk: dark walnut table, teal drafting mat, photo prints. Pure CSS (no external textures). */
 .review-desk {
   /* Room the app shell's phone tab bar (if any) plus the home indicator take at the bottom. */
-  --paper-bottom: calc(var(--app-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px));
+  --paper-bottom: var(--app-bottom-inset, env(safe-area-inset-bottom, 0px));
   overscroll-behavior: none;
   background-color: #2b1a10;
   background-image:

@@ -2,7 +2,7 @@
 
 .lib-root {
   /* Room the app shell's phone tab bar (if any) plus the home indicator take at the bottom. */
-  --paper-bottom: calc(var(--app-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px));
+  --paper-bottom: var(--app-bottom-inset, env(safe-area-inset-bottom, 0px));
   overscroll-behavior: none;
   --wood-h: 26;
   --wood-dark: hsl(24 38% 11%);

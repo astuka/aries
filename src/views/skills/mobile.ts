@@ -31,7 +31,7 @@ export function useFormFactor(): FormFactor {
 }
 
 /** Bottom inset for anchored UI: the shell's phone tab bar (if any) or the home indicator, whichever is larger. */
-export const BOTTOM_INSET = 'max(var(--app-bottom-inset, 0px), env(safe-area-inset-bottom, 0px))';
+export const BOTTOM_INSET = 'var(--app-bottom-inset, env(safe-area-inset-bottom, 0px))';
 export const bottomCalc = (px: number) => `calc(${px}px + ${BOTTOM_INSET})`;
 
 export type VP = { x: number; y: number; k: number };

@@ -3,7 +3,7 @@
 
 .sched-root, .sched-root-vars { --tile: 40 38% 86%; --tile-dim: 34 16% 70%; --wood: 24 22% 11%; --wood-2: 26 24% 15%; }
 /* Bottom UI clears the phone tab bar (app shell publishes --app-bottom-inset) and the home indicator. */
-.sched-root, .sched-root-vars { --sched-bottom: calc(var(--app-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px)); }
+.sched-root, .sched-root-vars { --sched-bottom: var(--app-bottom-inset, env(safe-area-inset-bottom, 0px)); }
 .sched-root { padding-bottom: calc(12px + var(--sched-bottom)); overscroll-behavior: none; touch-action: manipulation; }
 .sched-root.is-phone { padding-bottom: calc(6px + var(--sched-bottom)); padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
 

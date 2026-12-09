@@ -311,7 +311,7 @@ export function DetailCard(p: Props) {
       initial={{ x: 40, opacity: 0, rotate: 1.5 }} animate={{ x: 0, opacity: 1, rotate: 0 }} exit={{ x: 40, opacity: 0 }}
       transition={{ type: 'spring', stiffness: 380, damping: 32 }}
       className="absolute right-3 top-3 bottom-3 z-20 flex w-[360px] flex-col overflow-hidden rounded-xl border text-sm shadow-2xl"
-      style={{ ...frame, width: p.width ?? 360, top: 'max(12px, env(safe-area-inset-top, 0px))', bottom: 'calc(12px + max(var(--app-bottom-inset, 0px), env(safe-area-inset-bottom, 0px)))', boxShadow: `0 0 0 1px oklch(0.1 0.01 280), 0 20px 60px -10px oklch(0.05 0.02 280), 0 0 40px -12px oklch(0.7 0.15 ${hue} / 0.5)` }}
+      style={{ ...frame, width: p.width ?? 360, top: 'max(12px, env(safe-area-inset-top, 0px))', bottom: 'calc(12px + var(--app-bottom-inset, env(safe-area-inset-bottom, 0px)))', boxShadow: `0 0 0 1px oklch(0.1 0.01 280), 0 20px 60px -10px oklch(0.05 0.02 280), 0 0 40px -12px oklch(0.7 0.15 ${hue} / 0.5)` }}
       data-testid="skill-card"
     >
       {content}
