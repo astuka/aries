@@ -4,6 +4,7 @@
 // child). So for each edge: an explicit questRequires entry wins; otherwise the endpoint farther from
 // the goal is the prerequisite; on a tie the edge source is (Miro convention).
 import type { SkillEdge, SkillNode, SkillNodeStatus } from '@/lib/types';
+import { isLever, isOnFactory } from '@/lib/node-status';
 
 export const CELL = 28; // px per grid cell at zoom 1
 export const ALL_ID = '__all';
@@ -32,9 +33,14 @@ export function stateInk(s: QuestState) {
   return ({ complete: '#8a5d10', in_progress: '#8a6d00', available: '#6e5628', locked: '#5f574b', draft: '#2f78a0' } as Partial<Record<QuestState, string>>)[s] ?? STATE_STYLE[s].frame;
 }
 
-/** Nodes the quest map shows. Routines and habits live in the Factory view. */
+/** Nodes the quest map shows: everything except Factory machines (onFactory routines) and levers. */
 export function isQuestType(n: SkillNode) {
-  return n.type === 'goal' || n.type === 'skill' || n.type === 'task';
+  return !isLever(n) && !isOnFactory(n);
+}
+
+/** Recurring nodes (routines / habits) shown on the map with a repeat badge and a diamond tile. */
+export function isRecurring(n: Pick<SkillNode, 'type'>) {
+  return n.type === 'routine' || n.type === 'habit';
 }
 
 export function isComplete(n: SkillNode) {
@@ -171,6 +177,7 @@ export function progressOf(ch: Chapter, nodes: Record<string, SkillNode>) {
 export function defaultShape(n: SkillNode, prereqCount: number): Shape {
   if (n.questShape) return n.questShape;
   if (n.type === 'goal' || n.type === 'skill') return 'circle';
+  if (isRecurring(n)) return 'diamond';
   return prereqCount >= 2 ? 'hex' : 'square';
 }
 
@@ -197,20 +204,7 @@ export function layoutChapter(
   if (!ids.length) return res;
   if (ch.id !== ALL_ID) return treeLayout(ch, ids, nodes, useStored, prereqs);
   const hub = ch.hubId ? nodes[ch.hubId] : null;
-  const ox = hub ? hub.x : ids.reduce((s, id) => s + nodes[id].x, 0) / ids.length;
-  const oy = hub ? hub.y : ids.reduce((s, id) => s + nodes[id].y, 0) / ids.length;
-
-  // median nearest-neighbour distance in Star Map units
-  const nn: number[] = [];
-  for (const a of ids) {
-    let best = Infinity;
-    for (const b of ids) if (a !== b) best = Math.min(best, Math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y));
-    if (best < Infinity && best > 0) nn.push(best);
-  }
-  nn.sort((a, b) => a - b);
-  const med = nn.length ? nn[Math.floor(nn.length / 2)] : 100;
-  const target = ch.id === ALL_ID ? 3 : 3.5;
-  const scale = target / Math.max(med, 1);
+  const { ox, oy, scale } = allFrame(ids, nodes);
 
   const free: string[] = [];
   for (const id of ids) {
@@ -239,6 +233,28 @@ export function layoutChapter(
     if (!moved) break;
   }
   return res;
+}
+
+/**
+ * The All chapter's mapping from Star Map units to grid cells: origin = the goal (else the centroid), scale
+ * so neighbours sit ~3 cells apart. Once the All map has been edited the scale is frozen on the goal node
+ * (questAllScale), so moving one quest never rescales the rest. Edits in All write Star Map x/y back.
+ */
+export function allFrame(ids: string[], nodes: Record<string, SkillNode>) {
+  const goal = Object.values(nodes).find((n) => n.type === 'goal');
+  const live = ids.filter((id) => nodes[id]);
+  const ox = goal ? goal.x : live.reduce((s, id) => s + nodes[id].x, 0) / Math.max(1, live.length);
+  const oy = goal ? goal.y : live.reduce((s, id) => s + nodes[id].y, 0) / Math.max(1, live.length);
+  if (goal?.questAllScale && goal.questAllScale > 0) return { ox, oy, scale: goal.questAllScale, frozen: true };
+  const nn: number[] = [];
+  for (const a of live) {
+    let best = Infinity;
+    for (const b of live) if (a !== b) best = Math.min(best, Math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y));
+    if (best < Infinity && best > 0) nn.push(best);
+  }
+  nn.sort((a, b) => a - b);
+  const med = nn.length ? nn[Math.floor(nn.length / 2)] : 100;
+  return { ox, oy, scale: 3 / Math.max(med, 1), frozen: false };
 }
 
 export const COL = 5; // cells between dependency columns

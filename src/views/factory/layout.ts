@@ -1,6 +1,6 @@
 // Factory floor geometry, auto-layout and per-round machine state. Pure functions, no React.
 import type { SkillEdge, SkillNode } from '@/lib/types';
-import { isLever, isParked, isPlaced } from '@/lib/node-status';
+import { isLever, isOnFactory, isParked, isPlaced } from '@/lib/node-status';
 import { pendingResetPenalty } from '@/hooks/use-skill-tree';
 
 export const CELL_W = 210;
@@ -18,8 +18,9 @@ export type Floor = { items: FloorItem[]; belts: Belt[]; virtual: boolean };
 export type MachineState = 'done' | 'ready' | 'waiting' | 'parked-lever' | 'parked-status';
 export type BeltState = 'running' | 'idle' | 'dead';
 
+/** Explicit membership (onFactory routines + levers); other routines live on the Achievements map. */
 export function isFactoryNode(n: SkillNode): boolean {
-  return n.type === 'routine' || isLever(n);
+  return isOnFactory(n);
 }
 
 export function machineLeft(col: number) { return col * CELL_W + GAP_X; }
@@ -100,7 +101,7 @@ function treeOrder(nodes: Record<string, SkillNode>, edges: Record<string, Skill
  */
 export function autoLayout(nodes: Record<string, SkillNode>, edges: Record<string, SkillEdge>): Floor {
   const { order, parent } = treeOrder(nodes, edges);
-  const routines = order.filter(id => nodes[id]?.type === 'routine' && !isLever(nodes[id]));
+  const routines = order.filter(id => nodes[id] && nodes[id].type === 'routine' && isOnFactory(nodes[id]));
   const isR = new Set(routines);
   const belts: Belt[] = [];
   const chainRoot = new Map<string, string>();

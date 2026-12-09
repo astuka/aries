@@ -35,6 +35,21 @@ export function isPlaced(node: Pick<SkillNode, 'factoryX' | 'factoryY'>): boolea
 }
 
 /**
+ * Factory membership is explicit: a routine is a machine only with `onFactory: true` (levers always
+ * belong). Every other routine lives on the Achievements map. Membership never changes the game
+ * rules: reset damage / decay still follow status and lever parking, wherever the routine is shown.
+ */
+export function isOnFactory(node: Pick<SkillNode, 'type' | 'factoryKind' | 'onFactory'> | undefined | null): boolean {
+  if (!node) return false;
+  return isLever(node) || (node.type === 'routine' && node.onFactory === true);
+}
+
+/** On the factory AND has a cell: what the floor draws and what lever parking walks. */
+export function isOnFloor(node: SkillNode): boolean {
+  return isOnFactory(node) && isPlaced(node);
+}
+
+/**
  * Ids of placed nodes that are parked by a lever this round.
  * parked = (reachable from the floor's roots following every belt) minus (reachable when each
  * pulled lever only passes its chosen output). Nodes in root-less cycles are never parked.
@@ -44,7 +59,8 @@ export function computeLeverParked(nodes: Record<string, SkillNode>): Set<string
   const all = Object.values(nodes);
   if (!all.some(n => isLever(n) && n.leverChoice && isPlaced(n))) return parked;
 
-  const placed = all.filter(isPlaced);
+  // Routines taken off the factory keep stale cells/belts; only floor members count.
+  const placed = all.filter(isOnFloor);
   const placedIds = new Set(placed.map(n => n.id));
   const incoming = new Map<string, number>();
   for (const n of placed) {

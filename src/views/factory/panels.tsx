@@ -176,8 +176,9 @@ export function BuildTray({ unplaced, onStartPlace, onTapPlace, onCreateRoutine,
         </form>
       </div>
       <div className="flex items-center justify-between px-3 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">
-        <span>Unplaced routines ({unplaced.length})</span>
+        <span>Routines off the floor ({unplaced.length})</span>
       </div>
+      <div className="px-3 pt-1 text-[11px] leading-snug text-stone-500">They live on the Achievements map. Drag or tap one to make it a machine here; select a machine and send it back to take it off.</div>
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain p-3 pt-2">
         {unplaced.length === 0 && <div className="text-xs text-stone-500">Every routine is on the floor.</div>}
         {unplaced.map(n => (
@@ -187,7 +188,7 @@ export function BuildTray({ unplaced, onStartPlace, onTapPlace, onCreateRoutine,
         ))}
       </div>
       <div className="border-t border-black/50 p-2">
-        <Button variant="ghost" size="sm" className="w-full text-xs text-stone-400 pointer-coarse:h-11" onClick={onAutoLayout}>Re-tidy every routine in tree order</Button>
+        <Button variant="ghost" size="sm" className="w-full text-xs text-stone-400 pointer-coarse:h-11" onClick={onAutoLayout}>Re-tidy the floor in tree order</Button>
       </div>
     </motion.aside>
   );
@@ -322,7 +323,7 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
       {lever ? (
         <Button variant="destructive" size="sm" className="w-full pointer-coarse:h-11" onClick={onDeleteLever}><Trash2 className="mr-1 h-3.5 w-3.5" />Delete lever</Button>
       ) : (
-        <Button variant="outline" size="sm" className="w-full pointer-coarse:h-11" onClick={onUnplace}>Take off the floor (keeps the routine)</Button>
+        <Button variant="outline" size="sm" className="w-full pointer-coarse:h-11" onClick={onUnplace} title="Keeps the routine, its status and streak; it shows on the Achievements map instead">Take off the factory (moves to Achievements)</Button>
       )}
     </motion.aside>
   );

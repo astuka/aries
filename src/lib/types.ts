@@ -199,6 +199,7 @@ export interface SkillNode {
   factoryKind?: 'lever' | null; // 'lever' = a factory-only switch, stored as type 'habit' so reset damage/decay never touch it
   leverOutputs?: Array<{ id: string; label: string }> | null; // a lever's labelled outputs (2+)
   leverChoice?: string | null; // the output pulled this round; cleared by Next round
+  onFactory?: boolean | null; // routine is a machine on the Factory floor (explicit membership; otherwise it lives on the Achievements map)
   // end factory fields
   // achievements fields (Achievements quest map; all optional, the Star Map ignores them)
   questX?: number; // grid cells, relative to the chapter hub
@@ -209,6 +210,7 @@ export interface SkillNode {
   questChapter?: string; // skill node id the quest is filed under (overrides graph-derived chapter)
   questDescription?: string;
   questRequires?: string[]; // explicit dependency direction set on the map (node ids this quest requires)
+  questAllScale?: number; // goal node only: frozen Star-Map-units -> grid-cells scale of the All chapter (set on its first edit)
 }
 
 export interface SkillEdge {
