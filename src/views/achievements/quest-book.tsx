@@ -4,7 +4,7 @@ import { X, ExternalLink, BookMarked, Link2, Unlink, CheckCircle2, RotateCcw, Lo
 import type { SkillNode, SkillNodeStatus } from '@/lib/types';
 import { NODE_STATUSES } from '@/lib/node-status';
 import { useLinkedNotes } from '@/hooks/use-note-links';
-import { openNote } from '@/lib/app-nav';
+import { noteLink } from '@/lib/app-nav';
 import { QUEST_ICONS, QuestIcon, questIconKey } from './icons';
 import { QuestTileArt } from './quest-tile';
 import { MapSheet } from '../skills/MapSheet';
@@ -119,7 +119,7 @@ export function QuestBook({
             <ul className="space-y-1">
               {notes.map((n) => (
                 <li key={n.linkId}>
-                  <button className="text-left underline decoration-dotted underline-offset-2 hover:text-[#7a2e2e]" onClick={() => openNote(n.id)}>{n.title}</button>
+                  <a className="text-left underline decoration-dotted underline-offset-2 hover:text-[#7a2e2e]" {...noteLink(n.id)}>{n.title}</a>
                 </li>
               ))}
             </ul>

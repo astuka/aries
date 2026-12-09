@@ -5,7 +5,7 @@ import { CalendarDays, LayoutGrid, List, Search, PenLine, Dices, X } from 'lucid
 import { useTodos } from '@/hooks/use-todos';
 import { useUser } from '@/hooks/use-user';
 import { useSkillTree } from '@/hooks/use-skill-tree';
-import { navigate } from '@/lib/app-nav';
+import { viewLink } from '@/lib/app-nav';
 import { buildDecks, suitFor, type DeckCard } from './model';
 import { Table, type TableHandle } from './table';
 import { ListMode } from './list-mode';
@@ -136,9 +136,9 @@ export function DeckView() {
             <button type="button" className={mode === 'table' ? 'on' : ''} onClick={() => setMode('table')} title="Table (L)" aria-label="Table"><LayoutGrid className="h-4 w-4" /><span className="hidden lg:inline">Table</span></button>
             <button type="button" className={mode === 'list' ? 'on' : ''} onClick={() => setMode('list')} title="List (L)" aria-label="List"><List className="h-4 w-4" /><span className="hidden lg:inline">List</span></button>
           </div>
-          <button type="button" className="deck-schedule-link" onClick={() => navigate('schedule')} title="Dated tasks live on the Schedule" aria-label={`${datedOpen} dated tasks: open the Schedule`}>
+          <a {...viewLink('schedule')} className="deck-schedule-link" title="Dated tasks live on the Schedule" aria-label={`${datedOpen} dated tasks: open the Schedule`}>
             <CalendarDays className="h-4 w-4" /> {datedOpen}<span className="deck-schedule-long"> dated → Schedule</span>
-          </button>
+          </a>
         </div>
       </div>
 

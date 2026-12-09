@@ -1,7 +1,8 @@
 // Side card for the selected node: level, XP bar, sharpness, sparkline, quick practice log, milestones, history.
 import { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { X, Flame, Clock, Gem, Trash2, Plus, Lock, Star, Check, Anchor } from 'lucide-react';
+import { X, Flame, Clock, Gem, Trash2, Plus, Lock, Star, Check, Anchor, Play, Square, ChevronDown, Timer } from 'lucide-react';
+import { elapsedMs, fmtClock, patchTimer, sessionMinutes, startTimer, useSkillTimer, useTick } from '@/lib/skill-timer';
 import {
   FRAMEWORKS, INTENSITY_HINTS, INTENSITY_LABELS, intensityMult, dailyCredit, dayKey, fmtAgo, fmtHours, nodeColour, sharpnessLabel, xpForLevel,
   type ComputedNode, type SkillEvent, type SkillParams,
@@ -28,6 +29,10 @@ type Props = {
   onAddChild: (name: string) => Promise<void>;
   onArchive: () => Promise<void>;
   onAdjust: (hours: number, note: string) => Promise<void>;
+  /** Stop the running timer and log it (the parent handles the long-session check and level-up). */
+  onTimerStop: () => void;
+  /** Discard the running timer (no XP). */
+  onTimerCancel: () => void;
 };
 
 const MINUTES = [15, 30, 45, 60, 90, 120];
@@ -39,7 +44,18 @@ export function DetailCard(p: Props) {
   const Icon = iconFor(root.name, root.icon);
   const accent = `oklch(0.82 0.13 ${hue})`;
   const [minutes, setMinutes] = useState(30);
-  const [intensity, setIntensity] = useState(3);
+  const timer = useSkillTimer();
+  const mine = timer?.skillId === n.id ? timer : null;
+  useTick(!!mine, 1000);
+  const [pickIntensity, setPickIntensity] = useState(() => Number(localStorage.getItem('aries.skills.intensity')) || 3);
+  // While this skill's timer runs, the attention chips edit the running timer.
+  const intensity = mine ? mine.intensity : pickIntensity;
+  const setIntensity = (i: number) => {
+    setPickIntensity(i);
+    try { localStorage.setItem('aries.skills.intensity', String(i)); } catch { /* preference only */ }
+    if (mine) patchTimer({ intensity: i });
+  };
+  const [pastOpen, setPastOpen] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [msOpen, setMsOpen] = useState(false);
@@ -64,50 +80,93 @@ export function DetailCard(p: Props) {
   const subskills = n.childIds.map((c) => p.nodes[c]).filter((c) => c && c.kind !== 'milestone');
   const parent = n.parent_id ? p.nodes[n.parent_id] : null;
   const preview = Math.round(dailyCredit(minutes * intensityMult(intensity, p.params), p.params));
+  const runMs = mine ? elapsedMs(mine) : 0;
+  const runMin = mine ? sessionMinutes(mine) : 0;
+  const runXp = Math.round(dailyCredit(runMin * intensityMult(intensity, p.params), p.params));
 
   const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };
 
   const log = (m: number) => run(() => p.onLog(m, intensity, note).then(() => setNote('')));
   const frame = { borderColor: `oklch(0.6 0.1 ${hue} / 0.5)`, background: 'linear-gradient(180deg, oklch(0.19 0.03 285), oklch(0.14 0.02 285))' };
 
-  const logBlock = n.kind === 'milestone' ? null : (
-            <div className="rounded-lg border p-3" style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.35)`, background: 'oklch(0.12 0.02 285 / 0.6)' }}>
-              <div className="mb-2 font-display text-base" style={{ color: accent }}>Log practice</div>
-              {/* one-tap quick log at the chosen intensity: the thumb path on phones */}
-              <div className="mb-3 grid grid-cols-3 gap-2" aria-label="Quick log">
-                {[15, 30, 60].map((m) => (
-                  <button key={m} disabled={busy} onClick={() => log(m)} aria-label={`Quick log ${m} minutes`}
-                    className="tactile h-12 rounded-lg font-display text-lg disabled:opacity-50"
-                    style={{ background: `oklch(0.3 0.06 ${hue})`, color: `oklch(0.95 0.06 ${hue})`, boxShadow: `inset 0 1px 0 oklch(1 0 0 / 0.12), 0 0 0 1px oklch(0.6 0.1 ${hue} / 0.4)` }}>
-                    +{m}m
-                  </button>
-                ))}
-              </div>
-              <div className="mb-2 flex flex-wrap gap-1">
-                {MINUTES.map((m) => (
-                  <button key={m} onClick={() => setMinutes(m)} className="sk-chip tactile rounded-md px-2 py-1 text-xs"
-                    style={{ background: minutes === m ? `oklch(0.7 0.13 ${hue})` : 'oklch(0.25 0.02 285)', color: minutes === m ? 'oklch(0.15 0.02 285)' : undefined }}>{m}m</button>
-                ))}
-                <input type="number" inputMode="numeric" min={1} max={720} value={minutes} onChange={(e) => setMinutes(Math.max(1, Math.min(720, Number(e.target.value) || 1)))}
-                  className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-1 text-xs" aria-label="Minutes" />
-              </div>
-              <div className="mb-2 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Intensity">
+  const chip = (on: boolean) => ({ background: on ? `oklch(0.7 0.13 ${hue})` : 'oklch(0.25 0.02 285)', color: on ? 'oklch(0.15 0.02 285)' : undefined });
+  const attention = (
+              <div className="mb-2 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Attention level">
                 {INTENSITY_LABELS.map((l, i) => (
-                  <button key={l} role="radio" aria-checked={intensity === i + 1} title={INTENSITY_HINTS[i]} onClick={() => setIntensity(i + 1)}
+                  <button key={l} role="radio" aria-checked={intensity === i + 1} title={INTENSITY_HINTS[i]} onClick={() => setIntensity(i + 1)} data-testid={`attention-${i + 1}`}
                     className="sk-chip tactile rounded-md px-1 py-1.5 text-[11px] leading-tight"
                     style={{ background: intensity === i + 1 ? `oklch(${0.45 + i * 0.1} 0.13 ${hue})` : 'oklch(0.22 0.02 285)', color: intensity === i + 1 && i >= 2 ? 'oklch(0.14 0.02 285)' : undefined }}>
                     <span className="block">{'◆'.repeat(i + 1)}</span>{l}
                   </button>
                 ))}
               </div>
+  );
+  const otherTimer = timer && !mine ? timer : null;
+  const logBlock = n.kind === 'milestone' ? null : (
+            <div className="rounded-lg border p-3" data-testid="practice-timer" style={{ borderColor: mine ? `oklch(0.7 0.13 ${hue} / 0.8)` : `oklch(0.5 0.08 ${hue} / 0.35)`, background: 'oklch(0.12 0.02 285 / 0.6)', boxShadow: mine ? `0 0 24px -8px oklch(0.7 0.15 ${hue} / 0.7)` : undefined }}>
+              <div className="mb-2 flex items-center gap-2 font-display text-base" style={{ color: accent }}>
+                <Timer size={16} /> {mine ? 'Practising' : 'Practice timer'}
+                <span className="ml-auto font-sans text-[11px] text-muted-foreground">attention</span>
+              </div>
+              {attention}
               <div className="mb-2 text-[11px] text-muted-foreground">{INTENSITY_HINTS[intensity - 1]}</div>
-              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you work on? (optional)" enterKeyHint="send"
-                className="mb-2 w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-xs" onKeyDown={(e) => { if (e.key === 'Enter') { log(minutes); (e.target as HTMLInputElement).blur(); } }} />
-              <button disabled={busy} onClick={() => log(minutes)}
-                className="tactile min-h-11 w-full rounded-md py-2 font-display text-base disabled:opacity-50" data-testid="log-practice"
-                style={{ background: `linear-gradient(180deg, oklch(0.78 0.14 ${hue}), oklch(0.6 0.13 ${hue}))`, color: 'oklch(0.14 0.02 285)', boxShadow: `0 4px 14px -4px oklch(0.7 0.15 ${hue} / 0.6)` }}>
-                Channel {minutes} min · +{preview} XP
+              {mine ? (<>
+                <div className="mb-2 flex items-baseline justify-between gap-2">
+                  <motion.div className="font-display text-4xl tabular-nums leading-none" data-testid="timer-clock" style={{ color: `oklch(0.93 0.08 ${hue})`, textShadow: `0 0 14px oklch(0.75 0.15 ${hue} / 0.6)` }}
+                    animate={{ opacity: [1, 0.82, 1] }} transition={{ duration: 2, repeat: Infinity, ease: 'easeInOut' }}>{fmtClock(runMs)}</motion.div>
+                  <div className="text-right text-[11px] text-muted-foreground">{runMin > 0 ? <>{runMin} min · <span style={{ color: accent }}>+{runXp} XP</span></> : 'under a minute'}</div>
+                </div>
+                <input value={mine.note} onChange={(e) => patchTimer({ note: e.target.value })} placeholder="What are you working on? (optional)"
+                  className="mb-2 w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-xs" aria-label="Note" />
+                <div className="grid grid-cols-[1fr_auto] gap-2">
+                  <button onClick={p.onTimerStop} data-testid="timer-stop"
+                    className="tactile flex min-h-11 items-center justify-center gap-2 rounded-md py-2 font-display text-base"
+                    style={{ background: `linear-gradient(180deg, oklch(0.78 0.14 ${hue}), oklch(0.6 0.13 ${hue}))`, color: 'oklch(0.14 0.02 285)', boxShadow: `0 4px 14px -4px oklch(0.7 0.15 ${hue} / 0.6)` }}>
+                    <Square size={14} fill="currentColor" /> Stop &amp; log
+                  </button>
+                  <button onClick={p.onTimerCancel} data-testid="timer-cancel" title="Discard this session: no XP"
+                    className="tactile min-h-11 rounded-md border border-white/15 px-3 text-sm text-muted-foreground hover:bg-white/10 hover:text-foreground">
+                    Cancel
+                  </button>
+                </div>
+                <div className="mt-1.5 text-[10.5px] leading-snug text-muted-foreground">Keeps running while you use other tabs of Aries or other apps. Closing this browser tab cancels it.</div>
+              </>) : (<>
+                <button disabled={!!otherTimer} data-testid="timer-start"
+                  onClick={() => startTimer({ skillId: n.id, skillName: n.name, hue, intensity })}
+                  className="tactile flex min-h-12 w-full items-center justify-center gap-2 rounded-md py-2 font-display text-lg disabled:opacity-45"
+                  style={{ background: `linear-gradient(180deg, oklch(0.78 0.14 ${hue}), oklch(0.6 0.13 ${hue}))`, color: 'oklch(0.14 0.02 285)', boxShadow: `0 4px 14px -4px oklch(0.7 0.15 ${hue} / 0.6)` }}>
+                  <Play size={16} fill="currentColor" /> Start timer
+                </button>
+                {otherTimer && (
+                  <div className="mt-1.5 text-[11px] text-muted-foreground">
+                    A timer is running on <button className="underline" style={{ color: accent }} onClick={() => p.onSelect(otherTimer.skillId)}>{otherTimer.skillName}</button>. Stop or cancel it first.
+                  </div>
+                )}
+              </>)}
+
+              {/* secondary: log practice that already happened (no timer) */}
+              <button onClick={() => setPastOpen((v) => !v)} aria-expanded={pastOpen} data-testid="log-past-toggle"
+                className="sk-row mt-2 flex w-full items-center gap-1 text-[11px] uppercase tracking-wider text-muted-foreground hover:text-foreground">
+                <ChevronDown size={13} className={`transition-transform ${pastOpen ? 'rotate-180' : ''}`} /> Log past practice
               </button>
+              {pastOpen && (
+                <div className="mt-1.5">
+                  <div className="mb-2 flex flex-wrap gap-1">
+                    {MINUTES.map((m) => (
+                      <button key={m} onClick={() => setMinutes(m)} className="sk-chip tactile rounded-md px-2 py-1 text-xs" style={chip(minutes === m)}>{m}m</button>
+                    ))}
+                    <input type="number" inputMode="numeric" min={1} max={720} value={minutes} onChange={(e) => setMinutes(Math.max(1, Math.min(720, Number(e.target.value) || 1)))}
+                      className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-1 text-xs" aria-label="Minutes" />
+                  </div>
+                  <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you work on? (optional)" enterKeyHint="send"
+                    className="mb-2 w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-xs" onKeyDown={(e) => { if (e.key === 'Enter') { log(minutes); (e.target as HTMLInputElement).blur(); } }} />
+                  <button disabled={busy} onClick={() => log(minutes)}
+                    className="tactile min-h-11 w-full rounded-md border py-2 font-display text-base disabled:opacity-50" data-testid="log-practice"
+                    style={{ borderColor: `oklch(0.6 0.1 ${hue} / 0.5)`, background: `oklch(0.3 0.06 ${hue})`, color: `oklch(0.95 0.06 ${hue})` }}>
+                    Log {minutes} min · +{preview} XP
+                  </button>
+                </div>
+              )}
             </div>
   );
 
