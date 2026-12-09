@@ -9,7 +9,7 @@ Aries has a small agent API so AI agents (Claude, Codex, Hermes, anything that s
 ```
 
 - **Tokens.** In the app, open the profile menu (bottom left) and choose **Agent access**. Create one token per agent. The token is shown once; only its SHA-256 hash is stored. Revoke a token there and it stops working immediately.
-- **Scope.** A token acts as you, on your data only. Agents can read everything, add/edit/delete nodes and edges, manage the inbox and todos, and read the activity log. They cannot check nodes off or complete todos: those pay out health and gold, so they stay with you in the app.
+- **Scope.** A token acts as you, on your data only. Agents can read everything, add/edit/complete/archive nodes and todos, manage the inbox, Library, reviews and skills, and read the activity log. Agent completions pay out no health or gold. Prefer archive (undoable) over delete.
 - **Live updates.** The app subscribes to changes, so whatever an agent adds shows up without a reload. Agent writes to the tree use compare-and-swap, so they never silently overwrite a save the app made at the same moment.
 
 ## Endpoint

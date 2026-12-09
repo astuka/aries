@@ -44,6 +44,9 @@ export function OAuthConsent() {
 
   const redirectHost = (() => { try { return new URL(details?.redirect_uri ?? '').host; } catch { return ''; } })();
   const looksLikeClaude = KNOWN_CLAUDE_HOSTS.some((h) => redirectHost === h || redirectHost.endsWith(`.${h}`));
+  // CLI agents (Claude Code, Antigravity CLI, custom harnesses) receive the code on a loopback port of this computer.
+  const hostOnly = redirectHost.replace(/:\d+$/, '');
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(hostOnly);
   const clientName = details?.client.name ?? details?.client.client_name ?? 'An app';
 
   return (
@@ -58,11 +61,12 @@ export function OAuthConsent() {
               <span className="font-semibold">{clientName}</span> wants to use Aries as{' '}
               <span className="font-semibold">{details.user.email}</span>.
             </p>
-            <div className={looksLikeClaude ? 'flex gap-2 rounded border border-emerald-700 bg-emerald-950/40 p-3 text-sm' : 'flex gap-2 rounded border border-red-700 bg-red-950/40 p-3 text-sm'}>
-              {looksLikeClaude ? <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-400" /> : <ShieldAlert className="h-5 w-5 shrink-0 text-red-400" />}
+            <div className={looksLikeClaude ? 'flex gap-2 rounded border border-emerald-700 bg-emerald-950/40 p-3 text-sm' : isLoopback ? 'flex gap-2 rounded border border-amber-600 bg-amber-950/40 p-3 text-sm' : 'flex gap-2 rounded border border-red-700 bg-red-950/40 p-3 text-sm'}>
+              {looksLikeClaude ? <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-400" /> : <ShieldAlert className={isLoopback ? 'h-5 w-5 shrink-0 text-amber-400' : 'h-5 w-5 shrink-0 text-red-400'} />}
               <div>
                 <div>Sends you back to <code className="break-all">{details.redirect_uri}</code></div>
-                {!looksLikeClaude && <div className="mt-1 font-semibold">This is not a Claude address. Deny unless you set this app up yourself.</div>}
+                {isLoopback && <div className="mt-1 font-semibold">An app on this computer (e.g. Claude Code or another CLI agent). Allow only if you just started the sign-in from it.</div>}
+                {!looksLikeClaude && !isLoopback && <div className="mt-1 font-semibold">This is not a Claude address. Deny unless you set this app up yourself.</div>}
               </div>
             </div>
             <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
