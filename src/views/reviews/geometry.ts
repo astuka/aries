@@ -10,9 +10,14 @@ export function strokePx(s: Shape, { W, H }: Px) {
 
 /** Filled outline of a freehand stroke, as an SVG path (works with Path2D too). */
 export function freehandPath(s: Shape, px: Px) {
-  const pts = (s.points ?? []).map(([x, y]) => [x * px.W, y * px.H]);
-  if (!pts.length) return '';
-  const outline = getStroke(pts, { size: strokePx(s, px) * 1.5, thinning: 0.45, smoothing: 0.5, streamline: 0.45, simulatePressure: true });
+  const raw = s.points ?? [];
+  if (!raw.length) return '';
+  // Real stylus pressure (Apple Pencil) when we have it; otherwise perfect-freehand simulates it from speed.
+  const pr = s.pressure && s.pressure.length === raw.length ? s.pressure : null;
+  const pts = raw.map(([x, y], i) => (pr ? [x * px.W, y * px.H, pr[i]] : [x * px.W, y * px.H]));
+  const outline = getStroke(pts, pr
+    ? { size: strokePx(s, px) * 1.7, thinning: 0.6, smoothing: 0.5, streamline: 0.35, simulatePressure: false }
+    : { size: strokePx(s, px) * 1.5, thinning: 0.45, smoothing: 0.5, streamline: 0.45, simulatePressure: true });
   if (!outline.length) return '';
   const d = outline.reduce<(string | number)[]>((acc, [x0, y0], i, arr) => {
     const [x1, y1] = arr[(i + 1) % arr.length];

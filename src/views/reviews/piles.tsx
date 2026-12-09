@@ -1,7 +1,8 @@
 // The stack of new prints (east), the reviewed tray (north), the archive pile (west), and the fanned-out browser.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useWidth } from '@/views/library/touch';
 import { AnimatePresence, motion } from 'motion/react';
-import { Archive, CheckCheck, ImagePlus, Layers, RotateCcw, Search, Undo2, X } from 'lucide-react';
+import { Archive, ArrowLeft, ArrowRight, ArrowUp, CheckCheck, ImagePlus, Layers, RotateCcw, Search, Undo2, X } from 'lucide-react';
 import { isApproved, signedUrls, type Review } from '@/lib/reviews';
 import { formatDistanceToNow } from 'date-fns';
 
@@ -136,6 +137,10 @@ export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }
 }) {
   const [q, setQ] = useState('');
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const grid = useRef<HTMLDivElement>(null);
+  const gw = useWidth(grid, 1000);
+  // Phones: two prints per row; wider: 200px prints.
+  const cardW = gw < 560 ? Math.floor((gw - 16) / 2) : 200;
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
     return s ? items.filter((r) => [r.title, r.batch, r.source, r.verdict].some((v) => v?.toLowerCase().includes(s))) : items;
@@ -151,29 +156,32 @@ export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }
   }, [onClose]);
 
   return (
-    <motion.div className="absolute inset-0 z-40 flex flex-col bg-black/70 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+    <motion.div className="absolute inset-0 z-40 flex flex-col bg-black/75 backdrop-blur-[2px] pointer-coarse:backdrop-blur-none" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+      style={{ paddingBottom: 'var(--paper-bottom, 0px)' }}
       onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="flex items-center gap-3 px-6 pt-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-3 sm:px-6 sm:pt-5">
         <h2 className="font-display text-xl tracking-widest text-amber-100">{title}</h2>
         <span className="text-sm text-amber-100/50">{items.length}</span>
-        <label className="ml-6 flex items-center gap-2 rounded-md bg-black/40 px-2 py-1 text-sm text-amber-100/80">
-          <Search className="h-4 w-4" />
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by title, batch, note…" className="w-64 bg-transparent outline-none placeholder:text-amber-100/30" />
+        <button onClick={onClose} className="tactile order-2 ml-auto grid h-11 w-11 place-items-center rounded-full bg-black/40 text-amber-100 sm:order-3" aria-label="Close"><X className="h-5 w-5" /></button>
+        <label className="order-3 flex w-full items-center gap-2 rounded-md bg-black/40 px-2 py-1 text-sm text-amber-100/80 sm:order-2 sm:ml-6 sm:w-auto">
+          <Search className="h-4 w-4 shrink-0" />
+          {/* No autofocus on touch: it would throw the keyboard over the prints. */}
+          <input autoFocus={!matchMedia('(pointer: coarse)').matches} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by title, batch, note…" type="search" enterKeyHint="search"
+            className="h-9 min-w-0 flex-1 bg-transparent outline-none placeholder:text-amber-100/30 sm:w-64 sm:flex-none pointer-coarse:text-[16px]" />
         </label>
-        <button onClick={onClose} className="tactile ml-auto rounded-full bg-black/40 p-2 text-amber-100" aria-label="Close"><X className="h-5 w-5" /></button>
       </div>
-      <div className="flex-1 overflow-auto px-6 py-6" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-        <div className="flex flex-wrap content-start gap-x-6 gap-y-8">
+      <div className="flex-1 overflow-auto overscroll-contain px-3 py-4 sm:px-6 sm:py-6" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+        <div ref={grid} className="flex flex-wrap content-start gap-x-4 gap-y-6 sm:gap-x-6 sm:gap-y-8">
           <AnimatePresence>
             {filtered.map((r, i) => (
-              <motion.div key={r.id} className="group relative w-[200px]"
+              <motion.div key={r.id} className="group relative" style={{ width: cardW }}
                 initial={{ opacity: 0, y: -40, rotate: hashTilt(r.id, 30) - 15, scale: 0.6 }}
                 animate={{ opacity: 1, y: 0, rotate: hashTilt(r.id, 6) - 3, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.6 }}
                 transition={{ delay: Math.min(i, 24) * 0.025, type: 'spring', stiffness: 220, damping: 20 }}
-                whileHover={{ rotate: 0, y: -6, scale: 1.04, zIndex: 5 }}>
+                whileHover={matchMedia('(hover: hover)').matches ? { rotate: 0, y: -6, scale: 1.04, zIndex: 5 } : undefined}>
                 <button onClick={() => onReopen(r)} className="block" title="Put it back on the table">
-                  <Card r={r} urls={urls} w={200} />
+                  <Card r={r} urls={urls} w={cardW} />
                 </button>
                 <div className="absolute right-2 top-2"><Stamp r={r} /></div>
                 <div className="mt-2 truncate text-sm text-amber-50" title={r.title}>{r.title}</div>
@@ -181,7 +189,7 @@ export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }
                   {[r.batch, r.source].filter(Boolean).join(' · ') || ' '} · {formatDistanceToNow(new Date(r.reviewed_at ?? r.created_at), { addSuffix: true })}
                 </div>
                 {r.verdict && <div className="mt-1 line-clamp-2 text-xs italic text-amber-100/70">“{r.verdict}”</div>}
-                <div className="mt-2 flex flex-wrap gap-1.5 opacity-80 group-hover:opacity-100">
+                <div className="mt-2 flex flex-wrap gap-1.5 opacity-80 group-hover:opacity-100 [@media(hover:none)]:opacity-100 [&>*]:pointer-coarse:min-h-10 [&>*]:pointer-coarse:px-3">
                   <button onClick={() => onReopen(r)} className="tactile flex items-center gap-1 rounded bg-[hsl(var(--view-accent)/0.35)] px-2 py-0.5 text-xs text-amber-50"><RotateCcw className="h-3 w-3" /> Reopen</button>
                   {onToStack && <button onClick={() => onToStack(r)} className="tactile flex items-center gap-1 rounded bg-black/40 px-2 py-0.5 text-xs text-amber-50"><Undo2 className="h-3 w-3" /> To stack</button>}
                   {onArchive && <button onClick={() => onArchive(r)} className="tactile flex items-center gap-1 rounded bg-black/40 px-2 py-0.5 text-xs text-amber-50"><Archive className="h-3 w-3" /> Archive</button>}
@@ -194,5 +202,57 @@ export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }
         </div>
       </div>
     </motion.div>
+  );
+}
+
+
+/** Phones / iPad portrait: the three piles as a compact strip above the mat (tap to browse / take the next print). */
+export function PileStrip({ north, west, inbox, urls, onBrowse, onGrab, onPick, busy, big }: {
+  north: Review[]; west: Review[]; inbox: Review[]; urls: Record<string, string>;
+  onBrowse: (k: 'north' | 'west' | 'east') => void; onGrab: () => void; onPick: () => void; busy: string | null; big: boolean;
+}) {
+  const thumbs = (items: Review[]) => !big ? null : (
+    <span className="relative inline-block shrink-0" style={{ width: big ? 52 : 38, height: big ? 44 : 34 }}>
+      {items.slice(0, 3).reverse().map((r, i) => (
+        <span key={r.id} className="absolute left-1/2 top-1/2" style={{ transform: `translate(-50%, -50%) translate(${i * 1.5}px, ${-i * 1.5}px) rotate(${hashTilt(r.id, 14) - 7}deg)` }}>
+          <Card r={r} urls={urls} w={big ? 46 : 34} className="!p-[2px] !pb-[6px]" />
+        </span>
+      ))}
+      {!items.length && <span className="absolute inset-1 rounded border border-dashed border-amber-100/25" />}
+    </span>
+  );
+  const chip = `review-tray tactile flex min-h-11 min-w-0 items-center rounded-xl py-1 text-left ${big ? 'gap-2 px-2' : 'justify-center px-1.5'}`;
+  const label = `font-display flex items-center gap-1 text-amber-100/85 ${big ? 'text-[12px] tracking-widest' : 'text-[13px] tracking-wide'}`;
+  const approved = north.filter(isApproved).length;
+  return (
+    <div className="flex items-stretch gap-2 px-2 pt-2" data-testid="pile-strip">
+      <button data-testid="pile-west" onClick={() => onBrowse('west')} className={`${chip} flex-1`} title="Archive: browse, reopen, undo">
+        {thumbs(west)}
+        <span className="min-w-0 leading-tight">
+          <span className={label}><ArrowLeft className="h-3 w-3" />{big ? 'ARCHIVE' : 'Archive'}</span>
+          <span className="block truncate text-[11px] text-amber-100/50">{west.length}{big ? ' set aside' : ''}</span>
+        </span>
+      </button>
+      <button data-testid="pile-north" onClick={() => onBrowse('north')} className={`${chip} flex-[1.2]`} title="Reviewed: browse, reopen, undo">
+        {thumbs(north)}
+        <span className="min-w-0 leading-tight">
+          <span className={label}><ArrowUp className="h-3 w-3 view-accent" />{big ? 'REVIEWED' : 'Reviewed'}</span>
+          <span className="block truncate text-[11px] text-amber-100/50">{north.length}{big ? ` · ${approved} approved` : ''}</span>
+        </span>
+      </button>
+      <div className="flex flex-1 items-stretch gap-1">
+        <button data-testid="stack-top" onClick={inbox.length ? onGrab : onPick} className={`${chip} min-w-0 flex-1`} title={inbox.length ? 'Take the next print' : 'Add images'}>
+          {thumbs(inbox)}
+          <span className="min-w-0 leading-tight">
+            <span className={label}>{big ? 'STACK' : 'Stack'}<ArrowRight className="h-3 w-3" /></span>
+            <span className="block truncate text-[11px] text-amber-100/50">{busy ?? (inbox.length ? (big ? `${inbox.length} to review` : `${inbox.length} waiting`) : 'empty')}</span>
+          </span>
+        </button>
+        <div className="flex gap-1">
+          <button onClick={onPick} className="tactile grid min-h-11 w-11 place-items-center rounded-lg bg-black/35 text-amber-100/85" aria-label="Add images (photo library / camera)" title="Add images"><ImagePlus className="h-4 w-4" /></button>
+          {big && <button onClick={() => onBrowse('east')} disabled={!inbox.length} className="tactile grid min-h-11 w-11 place-items-center rounded-lg bg-black/35 text-amber-100/85 disabled:opacity-40" aria-label="Fan out the stack"><Layers className="h-4 w-4" /></button>}
+        </div>
+      </div>
+    </div>
   );
 }

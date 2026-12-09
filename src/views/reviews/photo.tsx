@@ -1,9 +1,11 @@
 // The photo on the drafting mat: zoom/pan, drawing marks, moving them, and flinging the print off the table.
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { flushSync } from 'react-dom';
 import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import { COLORS, bbox, type ColorName, type Review, type Shape } from '@/lib/reviews';
 import { arrowParts, badgePos, freehandPath, strokePx, textFontPx } from './geometry';
 import { measureText } from './flatten';
+import { TextSheet } from './toolbox';
 
 export type Tool = 'select' | 'hand' | 'circle' | 'rect' | 'arrow' | 'freehand' | 'text';
 export type Dir = 'north' | 'west' | 'east';
@@ -32,6 +34,12 @@ type Props = {
   insets: { top: number; left: number; right: number; bottom: number };
   /** Mid-throw: let the print leave the mat and fly over the desk to its pile. */
   flying?: boolean;
+  /** With a drawing tool: does a single finger draw (true) or pan (false)? The pen always draws. */
+  fingerDraws?: boolean;
+  /** First Apple Pencil (pointerType 'pen') contact. */
+  onPen?: () => void;
+  /** Touch device: wider grip ring for flinging, text typed in a bottom sheet (no page zoom on focus). */
+  touchUI?: boolean;
 };
 
 type Drag =
@@ -40,7 +48,10 @@ type Drag =
   | { kind: 'draw'; id: string; x0: number; y0: number; before: Shape[] }
   | { kind: 'move'; id: string; x0: number; y0: number; orig: Shape; before: Shape[]; moved: boolean }
   | { kind: 'resize'; id: string; orig: Shape; before: Shape[] }
-  | { kind: 'pinch'; d0: number; m0: [number, number]; s0: number; tx0: number; ty0: number };
+  | { kind: 'pinch'; d0: number; m0: [number, number]; s0: number; tx0: number; ty0: number }
+  | { kind: 'text'; ed: TextEdit };
+
+type TextEdit = { id: string; isNew: boolean; x: number; y: number; text: string; size: number; color: ColorName };
 
 const TEXT_SIZES: Record<number, number> = { 1: 0.035, 2: 0.05, 4: 0.075 };
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -64,7 +75,11 @@ export function PhotoStage(p: Props) {
   const pointers = useRef(new Map<number, [number, number]>());
   const [space, setSpace] = useState(false);
   const [panning, setPanning] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; isNew: boolean; x: number; y: number; text: string; size: number; color: ColorName } | null>(null);
+  const [editing, setEditing] = useState<TextEdit | null>(null);
+  const pens = useRef(new Set<number>());      // pen pointers currently down
+  const ignored = useRef(new Set<number>());   // finger/palm contacts ignored while the pen is in use
+  const lastTap = useRef<{ id: string; t: number } | null>(null);
+  const sheetInput = useRef<HTMLTextAreaElement | null>(null);
   const editingRef = useRef(editing); editingRef.current = editing;
   const fitted = useRef(true);
 
@@ -120,6 +135,24 @@ export function PhotoStage(p: Props) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [zoomAt]);
 
+  // Safari trackpad pinch (iPad with Magic Keyboard / macOS): non-standard gesture events. iOS also fires these for
+  // two-finger touches, which the pointer handlers already turn into pinch-zoom, so skip them then.
+  useEffect(() => {
+    const el = stageRef.current; if (!el) return;
+    let last = 1;
+    const start = (e: Event) => { e.preventDefault(); last = 1; };
+    const change = (e: Event) => {
+      e.preventDefault();
+      if (pointers.current.size >= 2) return;
+      const g = e as Event & { scale: number; clientX: number; clientY: number };
+      const r = el.getBoundingClientRect();
+      zoomAt(g.scale / last, (g.clientX ?? r.left + r.width / 2) - r.left, (g.clientY ?? r.top + r.height / 2) - r.top);
+      last = g.scale;
+    };
+    el.addEventListener('gesturestart', start); el.addEventListener('gesturechange', change); el.addEventListener('gestureend', start);
+    return () => { el.removeEventListener('gesturestart', start); el.removeEventListener('gesturechange', change); el.removeEventListener('gestureend', start); };
+  }, [zoomAt]);
+
   // Space held = temporary hand tool.
   useEffect(() => {
     const typing = (e: KeyboardEvent) => (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable=true]');
@@ -163,16 +196,29 @@ export function PhotoStage(p: Props) {
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
   };
 
-  const updateShape = (id: string, f: (s: Shape) => Shape) => p.live(shapesRef.current.map((s) => (s.id === id ? f(s) : s)));
+  // Several pointer events can arrive before React re-renders (120-240Hz Pencil, coalesced moves): keep the ref
+  // current ourselves so each event builds on the previous one instead of on a stale render.
+  const liveNow = (next: Shape[]) => { shapesRef.current = next; p.live(next); };
+  const updateShape = (id: string, f: (s: Shape) => Shape) => liveNow(shapesRef.current.map((s) => (s.id === id ? f(s) : s)));
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (editing) return;
+    if (editing) { if (p.touchUI) finishText(true); return; }
     const el = stageRef.current!;
+    const isPen = e.pointerType === 'pen';
+    if (isPen) {
+      p.onPen?.();
+      pens.current.add(e.pointerId);
+      // Palm rejection: a resting hand that touched first must not turn the pencil stroke into a pinch.
+      for (const id of pointers.current.keys()) ignored.current.add(id);
+      pointers.current.clear();
+      if (drag.current && drag.current.kind !== 'draw') { drag.current = null; setPanning(false); }
+      else if (drag.current?.kind === 'draw') { liveNow(drag.current.before); drag.current = null; }
+    } else if (e.pointerType === 'touch' && pens.current.size) { ignored.current.add(e.pointerId); return; }
     pointers.current.set(e.pointerId, [e.clientX, e.clientY]);
-    el.setPointerCapture(e.pointerId);
-    if (pointers.current.size === 2) {
+    try { el.setPointerCapture(e.pointerId); } catch { /* synthetic / already released pointer */ }
+    if (pointers.current.size === 2 && !isPen) {
       // Second finger: switch to pinch; drop any half-drawn mark.
-      if (drag.current?.kind === 'draw') p.live(drag.current.before);
+      if (drag.current?.kind === 'draw') liveNow(drag.current.before);
       const [a, b] = [...pointers.current.values()];
       const v = viewRef.current; const r = el.getBoundingClientRect();
       drag.current = { kind: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), m0: [(a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top], s0: v.s, tx0: v.tx, ty0: v.ty };
@@ -181,7 +227,9 @@ export function PhotoStage(p: Props) {
     const t = e.target as Element;
     const onPhoto = !!t.closest('[data-role=image]');
     const onFrame = !!t.closest('[data-role=frame]') && !onPhoto;
-    if (e.button === 1 || space || p.tool === 'hand' || (!onPhoto && !onFrame)) {
+    const drawing = p.tool !== 'select' && p.tool !== 'hand';
+    const fingerPans = e.pointerType === 'touch' && drawing && p.fingerDraws === false;
+    if (e.button === 1 || space || p.tool === 'hand' || (!onPhoto && !onFrame) || (fingerPans && onPhoto)) {
       e.preventDefault();
       const v = viewRef.current;
       drag.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, tx0: v.tx, ty0: v.ty };
@@ -203,6 +251,15 @@ export function PhotoStage(p: Props) {
     }
     if (p.tool === 'select') {
       if (hit) {
+        // Double-tap a text mark to edit it (pointer timing: dblclick is unreliable on touch).
+        const now = performance.now();
+        const txt = shapesRef.current.find((s) => s.id === hit && s.type === 'text');
+        if (txt && e.pointerType !== 'mouse' && lastTap.current?.id === hit && now - lastTap.current.t < 380) {
+          lastTap.current = null;
+          drag.current = { kind: 'text', ed: { id: txt.id, isNew: false, x: txt.x!, y: txt.y!, text: txt.text ?? '', size: txt.size ?? 0.05, color: txt.color } };
+          return;
+        }
+        lastTap.current = { id: hit, t: now };
         p.setSelectedId(hit);
         const orig = shapesRef.current.find((s) => s.id === hit)!;
         drag.current = { kind: 'move', id: hit, x0: nx, y0: ny, orig, before: shapesRef.current, moved: false };
@@ -215,25 +272,31 @@ export function PhotoStage(p: Props) {
       return;
     }
     if (p.tool === 'text') {
-      e.preventDefault(); // keep focus for the text box that is about to open
+      // Keep focus for the text box that is about to open; on touch this also cancels the compatibility mousedown
+      // that would otherwise blur the box right after we focus it.
+      e.preventDefault();
+      // The box opens on pointer-UP: iOS only raises the keyboard for a focus() inside that user gesture.
       const existing = hit && shapesRef.current.find((s) => s.id === hit && s.type === 'text');
-      if (existing) setEditing({ id: existing.id, isNew: false, x: existing.x!, y: existing.y!, text: existing.text ?? '', size: existing.size ?? 0.05, color: existing.color });
-      else setEditing({ id: crypto.randomUUID(), isNew: true, x: clamp01(nx), y: clamp01(ny), text: '', size: TEXT_SIZES[p.stroke] ?? 0.05, color: p.color });
+      drag.current = { kind: 'text', ed: existing
+        ? { id: existing.id, isNew: false, x: existing.x!, y: existing.y!, text: existing.text ?? '', size: existing.size ?? 0.05, color: existing.color }
+        : { id: crypto.randomUUID(), isNew: true, x: clamp01(nx), y: clamp01(ny), text: '', size: TEXT_SIZES[p.stroke] ?? 0.05, color: p.color } };
       return;
     }
     const id = crypto.randomUUID();
     const x = clamp01(nx), y = clamp01(ny);
     const base: Shape = { id, n: 0, type: p.tool, color: p.color, stroke: p.stroke };
     const shape: Shape = p.tool === 'arrow' ? { ...base, x1: x, y1: y, x2: x, y2: y }
-      : p.tool === 'freehand' ? { ...base, points: [[x, y]] }
+      : p.tool === 'freehand' ? { ...base, points: [[x, y]], ...(isPen && e.pressure > 0 ? { pressure: [e.pressure] } : {}) }
       : { ...base, x, y, w: 0, h: 0 };
     drag.current = { kind: 'draw', id, x0: x, y0: y, before: shapesRef.current };
-    p.live([...shapesRef.current, shape]);
+    liveNow([...shapesRef.current, shape]);
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
+    if (ignored.current.has(e.pointerId)) return;
     if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, [e.clientX, e.clientY]);
-    const d = drag.current; if (!d) return;
+    else if (e.pointerType !== 'mouse') return; // hover (pencil hovering above the glass) or a stray contact
+    const d = drag.current; if (!d || d.kind === 'text') return;
     if (d.kind === 'pinch') {
       if (pointers.current.size < 2) return;
       const [a, b] = [...pointers.current.values()]; const r = stageRef.current!.getBoundingClientRect();
@@ -257,8 +320,18 @@ export function PhotoStage(p: Props) {
       updateShape(d.id, (s) => {
         if (s.type === 'arrow') return { ...s, x2: x, y2: y };
         if (s.type === 'freehand') {
-          const last = s.points![s.points!.length - 1];
-          return Math.hypot((last[0] - x) * W, (last[1] - y) * H) < 1.5 ? s : { ...s, points: [...s.points!, [x, y]] };
+          // Pencil: use every coalesced sample (120-240Hz) and its pressure for a smooth, weighted line.
+          const evs = (e.nativeEvent.getCoalescedEvents?.() ?? []).filter((c) => c.pointerId === e.pointerId);
+          const samples = evs.length ? evs : [e.nativeEvent];
+          const pts = [...s.points!]; const pr = s.pressure ? [...s.pressure] : undefined;
+          for (const c of samples) {
+            const [cx, cy] = toNorm(c); const qx = clamp01(cx), qy = clamp01(cy);
+            const last = pts[pts.length - 1];
+            if (Math.hypot((last[0] - qx) * W, (last[1] - qy) * H) < 1.5) continue;
+            pts.push([qx, qy]);
+            if (pr) pr.push(c.pressure > 0 ? c.pressure : pr[pr.length - 1] ?? 0.5);
+          }
+          return pts.length === s.points!.length ? s : { ...s, points: pts, ...(pr ? { pressure: pr } : {}) };
         }
         let w = x - d.x0, h = y - d.y0;
         if (e.shiftKey) { const side = Math.max(Math.abs(w * W), Math.abs(h * H)); w = Math.sign(w || 1) * side / W; h = Math.sign(h || 1) * side / H; }
@@ -276,12 +349,21 @@ export function PhotoStage(p: Props) {
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
+    if (ignored.current.delete(e.pointerId)) return;
+    pens.current.delete(e.pointerId);
     pointers.current.delete(e.pointerId);
     const d = drag.current;
     if (d?.kind === 'pinch') { if (pointers.current.size === 0) drag.current = null; return; }
     drag.current = null;
     setPanning(false);
     if (!d) return;
+    if (d.kind === 'text') {
+      if (e.type === 'pointercancel') return;
+      editingRef.current = d.ed;
+      flushSync(() => setEditing(d.ed));
+      sheetInput.current?.focus(); // still inside the tap gesture, so iOS shows the keyboard
+      return;
+    }
     if (d.kind === 'fling') {
       const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
       const now = performance.now();
@@ -301,7 +383,7 @@ export function PhotoStage(p: Props) {
       const s = shapesRef.current.find((x) => x.id === d.id);
       const b = s ? bbox(s) : { w: 0, h: 0 };
       const tooSmall = !s || (s.type === 'freehand' ? (s.points?.length ?? 0) < 2 : s.type === 'arrow' ? Math.hypot(b.w * W, b.h * H) < 8 : b.w * W < 5 || b.h * H < 5);
-      if (tooSmall) { p.live(d.before); return; }
+      if (tooSmall) { liveNow(d.before); return; }
       p.commit(shapesRef.current, d.before);
       p.setSelectedId(d.id);
       p.onCreated(d.id);
@@ -342,19 +424,22 @@ export function PhotoStage(p: Props) {
   return (
     <div
       ref={stageRef}
-      className={`absolute inset-0 touch-none select-none ${p.flying ? 'pointer-events-none overflow-visible' : 'overflow-hidden'}`}
+      className={`review-stage absolute inset-0 touch-none select-none ${p.flying ? 'pointer-events-none overflow-visible' : 'overflow-hidden'}`}
       style={{ cursor, zIndex: p.flying ? 45 : undefined }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
       onDoubleClick={onDoubleClick}
+      onContextMenu={(e) => e.preventDefault()}
       onAuxClick={(e) => e.preventDefault()}
     >
       <motion.div
         className="absolute"
         style={{ left: view.tx, top: view.ty, width: tw * view.s, height: th * view.s, x: tx, y: ty, rotate: rot, scale: sc, opacity: op }}
       >
+        {/* Touch: a finger-wide invisible grip around the print, so the thin white border is easy to fling. */}
+        {p.touchUI && <div data-role="frame" aria-hidden className="absolute" style={{ inset: -22, borderRadius: 10 }} />}
         <div
           data-role="frame"
           className="review-print absolute left-0 top-0 origin-top-left"
@@ -366,6 +451,10 @@ export function PhotoStage(p: Props) {
             <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="absolute inset-0 overflow-visible">
               {p.shapes.map((s, i) => <ShapeSvg key={s.id} s={{ ...s, n: i + 1 }} px={px} hitW={hitW} selectable={p.tool === 'select' || p.tool === 'text'} hidden={editing?.id === s.id} />)}
               {p.shapes.map((s, i) => editing?.id === s.id ? null : <Badge key={`b-${s.id}`} s={{ ...s, n: i + 1 }} px={px} />)}
+              {p.touchUI && editing && editing.text && (() => {
+                const f = Math.max(10, editing.size * H); const mt = measureText(editing.text, f);
+                return <ShapeSvg s={{ id: 'editing', n: 0, type: 'text', color: editing.color, stroke: p.stroke, x: editing.x, y: editing.y, w: mt.w / W, h: mt.h / H, size: editing.size, text: editing.text }} px={px} hitW={0} selectable={false} hidden={false} />;
+              })()}
               {sel && <Selection s={sel} px={px} />}
             </svg>
           </div>
@@ -375,7 +464,11 @@ export function PhotoStage(p: Props) {
           </div>
         </div>
       </motion.div>
-      {editing && (
+      {editing && p.touchUI && (
+        <TextSheet inputRef={sheetInput} value={editing.text} color={editing.color} isNew={editing.isNew}
+          onChange={(text) => setEditing({ ...editing, text })} onDone={() => finishText(true)} onCancel={() => finishText(false)} />
+      )}
+      {editing && !p.touchUI && (
         <textarea
           ref={(el) => { if (el && document.activeElement !== el) requestAnimationFrame(() => el.focus()); }}
           value={editing.text}

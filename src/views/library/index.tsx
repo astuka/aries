@@ -237,7 +237,7 @@ function Segmented({ value, onChange, options, title }: { value: string; onChang
 function ReadingDesk({ deskRef, over, recent, onOpen }: { deskRef: React.RefObject<HTMLDivElement | null>; over: boolean; recent: LibraryNote[]; onOpen: (n: LibraryNote, r: DOMRect) => void }) {
   const coarse = useCoarse();
   return (
-    <div ref={deskRef} className={cn('lib-desk relative z-10 flex shrink-0 items-start gap-6 px-3 pt-2.5 sm:px-6 sm:pt-4', over && 'is-target')}
+    <div ref={deskRef} className={cn('lib-desk relative z-10 flex shrink-0 items-center gap-6 px-3 sm:px-6', over && 'is-target')}
       style={{ height: `calc(${coarse ? 84 : 104}px + var(--paper-bottom))`, paddingBottom: 'var(--paper-bottom)' }}>
       <div className="relative hidden h-[76px] w-[240px] shrink-0 md:block" aria-label="Recently read">
         {recent.slice(0, 5).map((n, i) => {
