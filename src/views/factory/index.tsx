@@ -2,7 +2,8 @@
 // levers pick a path for the round (machines only reachable through the unchosen outputs are parked:
 // no damage, no decay). "Next round" runs the existing skill-tree reset, which also clears levers.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { Hammer, ListChecks, Maximize, ZoomIn, ZoomOut, Play } from 'lucide-react';
 import { useSkillTree } from '@/hooks/use-skill-tree';
 import { useUser } from '@/hooks/use-user';
@@ -22,11 +23,19 @@ type Viewport = { x: number; y: number; scale: number };
 type Gesture =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }
   | { kind: 'press'; id: string; sx: number; sy: number }
+  | { kind: 'press-out'; id: string; port: string; sx: number; sy: number }   // lever output: pull on release
+  | { kind: 'press-belt'; from: string; to: string; port: string | null; sx: number; sy: number } // build: remove on release
+  | { kind: 'pinch'; d0: number; mx: number; my: number; vp0: Viewport }       // two fingers: zoom + pan
+  | { kind: 'idle' }                                                           // pinch ended, wait for all fingers up
   | { kind: 'drag'; id: string; sx: number; sy: number }
   | { kind: 'belt'; from: string; port: string | null }
   | { kind: 'place'; place: 'routine' | 'lever'; id: string | null; label: string };
 
+// Safari GestureEvent (trackpad / touch pinch on iPad); not in lib.dom.
+type SafariGestureEvent = UIEvent & { scale: number; clientX: number; clientY: number };
+
 const MIN_SCALE = 0.3;
+const GHOST_LIFT = 36; // px the dragged tray part floats above a finger
 const MAX_SCALE = 1.8;
 const newOutId = () => crypto.randomUUID().slice(0, 8);
 
@@ -36,6 +45,9 @@ export function FactoryView() {
     leverParkedIds, potentialDamage, manualDailyReset, manualDailyResetNoDamage,
   } = useSkillTree();
   const { user, isLoading: userLoading } = useUser();
+  const phone = useIsMobile();
+  const coarse = useCoarsePointer();
+  const tapSlop = coarse ? 10 : 6;
 
   const [build, setBuild] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -43,11 +55,12 @@ export function FactoryView() {
   const [vp, setVp] = useState<Viewport>({ x: 60, y: 90, scale: 0.85 });
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
   const [beltDraft, setBeltDraft] = useState<{ from: string; port: string | null; x: number; y: number } | null>(null);
-  const [ghost, setGhost] = useState<{ label: string; lever: boolean; x: number; y: number } | null>(null);
+  const [ghost, setGhost] = useState<{ label: string; lever: boolean; x: number; y: number; touch?: boolean } | null>(null);
   const [panning, setPanning] = useState(false);
 
   const floorRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const vpRef = useRef(vp);
   vpRef.current = vp;
 
@@ -129,10 +142,11 @@ export function FactoryView() {
     const maxR = Math.max(...floor.items.map(i => i.row)) + 1;
     const w = maxC * CELL_W, h = maxR * CELL_H;
     const rect = el.getBoundingClientRect();
-    const padTop = 90, pad = 40;
+    const narrow = rect.width < 640;
+    const padTop = narrow ? 70 : 90, pad = narrow ? 14 : 40, padBottom = narrow ? 96 : 60;
     // Never shrink below legible size: big floors start at the top-left and you pan from there.
-    const scale = Math.min(1.1, Math.max(0.62, Math.min((rect.width - pad * 2) / w, (rect.height - padTop - pad - 60) / h)));
-    setVp({ scale, x: Math.max(pad, (rect.width - w * scale) / 2), y: padTop + Math.max(0, (rect.height - padTop - 60 - h * scale) / 2) });
+    const scale = Math.min(1.1, Math.max(narrow ? 0.56 : 0.62, Math.min((rect.width - pad * 2) / w, (rect.height - padTop - pad - padBottom) / h)));
+    setVp({ scale, x: Math.max(pad, (rect.width - w * scale) / 2), y: padTop + Math.max(0, (rect.height - padTop - padBottom - h * scale) / 2) });
   }, [floor]);
 
   const fittedRef = useRef(false);
@@ -159,10 +173,42 @@ export function FactoryView() {
       if ((e.target as HTMLElement).closest('[data-tray]')) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
-      zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top);
+      // iPad trackpad: two-finger scroll pans (pinch arrives as Safari gesture events / ctrl+wheel).
+      if (!e.ctrlKey && window.matchMedia('(pointer: coarse)').matches) {
+        setVp(v => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+        return;
+      }
+      zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - rect.left, e.clientY - rect.top);
     };
+    // Safari: pinch on a trackpad (and on touch, alongside pointer events) fires gesture* events.
+    // Always preventDefault so the PAGE never zooms; only zoom from them when no 2-finger pointer pinch runs.
+    let g0: { scale: number; x: number; y: number; px: number; py: number } | null = null;
+    const onGestureStart = (ev: Event) => {
+      ev.preventDefault();
+      const e = ev as SafariGestureEvent;
+      const rect = el.getBoundingClientRect();
+      const v = vpRef.current;
+      g0 = { scale: v.scale, x: v.x, y: v.y, px: (e.clientX ?? rect.left + rect.width / 2) - rect.left, py: (e.clientY ?? rect.top + rect.height / 2) - rect.top };
+    };
+    const onGestureChange = (ev: Event) => {
+      ev.preventDefault();
+      const e = ev as SafariGestureEvent;
+      if (!g0 || pointersRef.current.size >= 2) return;
+      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, g0.scale * e.scale));
+      const k = scale / g0.scale;
+      setVp({ scale, x: g0.px - (g0.px - g0.x) * k, y: g0.py - (g0.py - g0.y) * k });
+    };
+    const onGestureEnd = (ev: Event) => { ev.preventDefault(); g0 = null; };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    el.addEventListener('gesturestart', onGestureStart, { passive: false } as AddEventListenerOptions);
+    el.addEventListener('gesturechange', onGestureChange, { passive: false } as AddEventListenerOptions);
+    el.addEventListener('gestureend', onGestureEnd, { passive: false } as AddEventListenerOptions);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('gesturestart', onGestureStart);
+      el.removeEventListener('gesturechange', onGestureChange);
+      el.removeEventListener('gestureend', onGestureEnd);
+    };
   }, [zoomAt]);
 
   const toWorld = useCallback((clientX: number, clientY: number) => {
@@ -307,10 +353,43 @@ export function FactoryView() {
     if (id) setSelected(id);
   }, [materialize, addNode, toWorld, occupied, starMapSpot]);
 
+  // Tap-to-place (touch tray): drop the part on the first free cell near the middle of the screen.
+  const placeAtCenter = useCallback((place: 'routine' | 'lever', id: string | null, label: string) => {
+    const el = floorRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const c = toWorld(rect.left + rect.width / 2, rect.top + rect.height * 0.35);
+    placeAt(place, id, label, Math.max(0, Math.floor(c.x / CELL_W)), Math.max(0, Math.floor(c.y / CELL_H)));
+  }, [toWorld, placeAt]);
+
   // ------------------------------------------------------------------ pointer gestures
+  // Every pointer that lands on the floor (machines included) is tracked here first (capture phase),
+  // so a second finger turns whatever the first one started into a pinch.
+  const cancelGesture = () => {
+    const g = gestureRef.current;
+    if (g?.kind === 'drag') setDrag(null);
+    if (g?.kind === 'belt') setBeltDraft(null);
+  };
+  const onFloorPointerDownCapture = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('[data-tray], [data-ui]')) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 2) {
+      cancelGesture();
+      const [a, b] = [...pointersRef.current.values()];
+      const rect = floorRef.current!.getBoundingClientRect();
+      gestureRef.current = {
+        kind: 'pinch', d0: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)),
+        mx: (a.x + b.x) / 2 - rect.left, my: (a.y + b.y) / 2 - rect.top, vp0: vpRef.current,
+      };
+      setPanning(true);
+    }
+  };
+  const multiTouch = () => pointersRef.current.size >= 2;
+
   const onFloorPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest('[data-tray], [data-ui]')) return;
+    if (multiTouch()) return;
     gestureRef.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: vp.x, vy: vp.y, moved: false };
     setPanning(true);
   };
@@ -318,9 +397,10 @@ export function FactoryView() {
   const onItemPointerDown = useCallback((e: React.PointerEvent, t: PointerTarget) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    if (pointersRef.current.size >= 2) return; // second finger: the pinch owns it
     if (t.part === 'output' && !build) {
-      const lever = nodes[t.id];
-      pullLever(t.id, lever?.leverChoice === t.port ? null : t.port);
+      // pull on release, so a pan that starts on a lever plate doesn't flip it
+      gestureRef.current = { kind: 'press-out', id: t.id, port: t.port, sx: e.clientX, sy: e.clientY };
       return;
     }
     if (t.part === 'port') {
@@ -331,32 +411,60 @@ export function FactoryView() {
       return;
     }
     gestureRef.current = { kind: 'press', id: t.id, sx: e.clientX, sy: e.clientY };
-  }, [build, nodes, pullLever, materialize, toWorld]);
+  }, [build, materialize, toWorld]);
 
-  const startPlace = useCallback((e: React.PointerEvent, place: 'routine' | 'lever', id: string | null, label: string) => {
-    e.preventDefault();
-    gestureRef.current = { kind: 'place', place, id, label };
-    setGhost({ label, lever: place === 'lever', x: e.clientX, y: e.clientY });
+  const onBeltPointerDown = useCallback((e: React.PointerEvent, b: Belt) => {
+    e.stopPropagation();
+    if (pointersRef.current.size >= 2) return;
+    gestureRef.current = { kind: 'press-belt', from: b.from, to: b.to, port: b.port ?? null, sx: e.clientX, sy: e.clientY };
   }, []);
+
+  const startPlace = useCallback((pt: { clientX: number; clientY: number; pointerType?: string }, place: 'routine' | 'lever', id: string | null, label: string) => {
+    gestureRef.current = { kind: 'place', place, id, label };
+    setGhost({ label, lever: place === 'lever', x: pt.clientX, y: pt.clientY, touch: pt.pointerType !== 'mouse' });
+  }, []);
+
+  // While a tray part is being dragged by finger, stop iOS from scrolling the tray / page instead.
+  useEffect(() => {
+    const block = (e: TouchEvent) => { if (gestureRef.current?.kind === 'place') e.preventDefault(); };
+    document.addEventListener('touchmove', block, { passive: false });
+    return () => document.removeEventListener('touchmove', block);
+  }, []);
+
+  const toPan = (sx: number, sy: number) => {
+    gestureRef.current = { kind: 'pan', sx, sy, vx: vp.x, vy: vp.y, moved: true };
+    setPanning(true);
+  };
 
   // latest handlers for the window listeners
   const handlers = useRef({ move: (_e: PointerEvent) => {}, up: (_e: PointerEvent) => {} });
   handlers.current.move = (e: PointerEvent) => {
+    if (pointersRef.current.has(e.pointerId)) pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gestureRef.current;
     if (!g) return;
-    if (g.kind === 'pan') {
-      if (Math.abs(e.clientX - g.sx) + Math.abs(e.clientY - g.sy) > 3) g.moved = true;
+    const far = (sx: number, sy: number) => Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > tapSlop;
+    if (g.kind === 'pinch') {
+      if (pointersRef.current.size < 2) return;
+      const [a, b] = [...pointersRef.current.values()];
+      const rect = floorRef.current!.getBoundingClientRect();
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const mx = (a.x + b.x) / 2 - rect.left, my = (a.y + b.y) / 2 - rect.top;
+      const v0 = g.vp0;
+      const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, v0.scale * (d / g.d0)));
+      const wx = (g.mx - v0.x) / v0.scale, wy = (g.my - v0.y) / v0.scale; // world point under the first midpoint
+      setVp({ scale, x: mx - wx * scale, y: my - wy * scale });
+    } else if (g.kind === 'pan') {
+      if (far(g.sx, g.sy)) g.moved = true;
       setVp(v => ({ ...v, x: g.vx + e.clientX - g.sx, y: g.vy + e.clientY - g.sy }));
     } else if (g.kind === 'press') {
-      if (Math.abs(e.clientX - g.sx) + Math.abs(e.clientY - g.sy) > 6) {
+      if (far(g.sx, g.sy)) {
         if (build) {
           materialize();
           gestureRef.current = { kind: 'drag', id: g.id, sx: g.sx, sy: g.sy };
-        } else {
-          gestureRef.current = { kind: 'pan', sx: g.sx, sy: g.sy, vx: vp.x, vy: vp.y, moved: true };
-          setPanning(true);
-        }
+        } else toPan(g.sx, g.sy);
       }
+    } else if (g.kind === 'press-out' || g.kind === 'press-belt') {
+      if (far(g.sx, g.sy)) toPan(g.sx, g.sy);
     } else if (g.kind === 'drag') {
       setDrag({ id: g.id, dx: (e.clientX - g.sx) / vp.scale, dy: (e.clientY - g.sy) / vp.scale });
     } else if (g.kind === 'belt') {
@@ -367,13 +475,22 @@ export function FactoryView() {
     }
   };
   handlers.current.up = (e: PointerEvent) => {
+    pointersRef.current.delete(e.pointerId);
     const g = gestureRef.current;
+    if (g?.kind === 'pinch' || g?.kind === 'idle') {
+      // lifting one finger of a pinch must not turn into a tap or a pan
+      if (pointersRef.current.size === 0) { gestureRef.current = null; setPanning(false); }
+      else gestureRef.current = { kind: 'idle' };
+      return;
+    }
     gestureRef.current = null;
     setPanning(false);
     if (!g) return;
+    const cancelled = e.type === 'pointercancel';
     if (g.kind === 'pan') {
-      if (!g.moved && build) setSelected(null);
+      if (!g.moved && build && !cancelled) setSelected(null);
     } else if (g.kind === 'press') {
+      if (cancelled) return;
       const it = itemById.get(g.id);
       if (!it) return;
       if (build) setSelected(g.id);
@@ -384,16 +501,23 @@ export function FactoryView() {
           pullLever(g.id, outs[(i + 1) % outs.length].id);
         }
       } else toggleNodeCheck(g.id);
+    } else if (g.kind === 'press-out') {
+      if (cancelled) return;
+      const lever = nodes[g.id];
+      pullLever(g.id, lever?.leverChoice === g.port ? null : g.port);
+    } else if (g.kind === 'press-belt') {
+      if (!cancelled) removeBelt(g.from, g.to, g.port);
     } else if (g.kind === 'drag') {
       const it = itemById.get(g.id);
       setDrag(null);
-      if (!it) return;
+      if (!it || cancelled) return;
       const dc = Math.round((e.clientX - g.sx) / vp.scale / CELL_W);
       const dr = Math.round((e.clientY - g.sy) / vp.scale / CELL_H);
       moveItem(g.id, Math.max(0, it.col + dc), Math.max(0, it.row + dr));
       setSelected(g.id);
     } else if (g.kind === 'belt') {
       setBeltDraft(null);
+      if (cancelled) return;
       const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
       let target = el?.closest('[data-machine]')?.getAttribute('data-machine') ?? null;
       if (!target) {
@@ -403,9 +527,12 @@ export function FactoryView() {
       if (target && target !== g.from) addBelt(g.from, g.port, target);
     } else if (g.kind === 'place') {
       setGhost(null);
-      const el = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+      if (cancelled) return;
+      // on touch the ghost floats above the finger (so it stays visible): drop where the ghost is
+      const gy = e.clientY - (e.pointerType === 'mouse' ? 0 : GHOST_LIFT);
+      const el = document.elementFromPoint(e.clientX, gy) as HTMLElement | null;
       if (!el || !floorRef.current?.contains(el) || el.closest('[data-tray], [data-ui]')) return;
-      const w = toWorld(e.clientX, e.clientY);
+      const w = toWorld(e.clientX, gy);
       placeAt(g.place, g.id, g.label, Math.max(0, Math.floor(w.x / CELL_W)), Math.max(0, Math.floor(w.y / CELL_H)));
     }
   };
@@ -465,16 +592,58 @@ export function FactoryView() {
     return `M${a.x},${a.y} H${a.x + 30} V${beltDraft.y} H${beltDraft.x}`;
   })();
 
+  const sheetOverlay = build && selectedNode ? 'inspector' : sheetOpen ? 'list' : build ? 'tray' : null;
+  const inspector = build && selectedNode ? (
+    <Inspector
+      node={selectedNode}
+      compact={phone}
+      outgoing={(selectedNode.factoryOut ?? []).map(b => ({ to: b.to, port: b.port ?? null })).filter(b => nodes[b.to])}
+      labelOf={id => nodes[id]?.label ?? '?'}
+      onRename={l => rename(selectedNode.id, l)}
+      onClose={() => setSelected(null)}
+      onUnplace={() => unplace(selectedNode.id)}
+      onDeleteLever={() => deleteLever(selectedNode.id)}
+      onSetOutputs={outs => setOutputs(selectedNode.id, outs)}
+      onRemoveBelt={(to, port) => removeBelt(selectedNode.id, to, port)}
+    />
+  ) : null;
+  const runSheet = sheetOpen && !(build && selectedNode)
+    ? <RunSheet rows={sheetRows} compact={phone} onToggle={toggleNodeCheck} onPull={pullLever} onClose={() => setSheetOpen(false)} />
+    : null;
+  const tray = build ? (
+    <BuildTray
+      unplaced={unplaced}
+      compact={phone}
+      hidden={!!ghost}
+      onStartPlace={startPlace}
+      onTapPlace={placeAtCenter}
+      onCreateRoutine={createRoutine}
+      onAutoLayout={relayout}
+      onDone={toggleBuild}
+    />
+  ) : null;
+  const nextRound = (
+    <NextRoundButton
+      damage={potentialDamage}
+      left={stats.left}
+      levers={leverCount}
+      compact={phone}
+      onReset={withDamage => (withDamage ? manualDailyReset() : manualDailyResetNoDamage())}
+    />
+  );
+
   return (
-    <div data-view="factory" className="relative h-full w-full overflow-hidden bg-background">
+    <div data-view="factory" className="relative h-full w-full overflow-hidden overscroll-none bg-background" style={{ overflow: 'clip' }}>
       <div
         ref={floorRef}
-        className={cn('factory-floor absolute inset-0', panning && 'is-panning')}
+        className={cn('factory-floor absolute inset-0 overflow-hidden', panning && 'is-panning')}
         style={{
+          overflow: 'clip', // never scrollable, even by focus()/scrollIntoView on iOS
           backgroundPosition: `${vp.x}px ${vp.y}px`,
           ['--tile-w' as string]: `${CELL_W * vp.scale}px`,
           ['--tile-h' as string]: `${CELL_H * vp.scale}px`,
         }}
+        onPointerDownCapture={onFloorPointerDownCapture}
         onPointerDown={onFloorPointerDown}
         data-testid="factory-floor"
       >
@@ -509,9 +678,9 @@ export function FactoryView() {
                   data-state={beltState(b)}
                   data-belt={`${b.from}>${b.to}`}
                   style={{ pointerEvents: build ? 'stroke' : 'none' }}
-                  onPointerDown={build ? e => { e.stopPropagation(); removeBelt(b.from, b.to, b.port); } : undefined}
+                  onPointerDown={build ? e => onBeltPointerDown(e, b) : undefined}
                 >
-                  <title>{build ? 'Click to remove this belt' : `${itemFor(b.from)?.node.label} → ${itemFor(b.to)?.node.label}`}</title>
+                  <title>{build ? 'Tap to remove this belt' : `${itemFor(b.from)?.node.label} → ${itemFor(b.to)?.node.label}`}</title>
                   <path d={d} className="fx-belt-bed" />
                   <path d={d} className="fx-belt-top" />
                   <path d={d} className="fx-belt-run" />
@@ -539,7 +708,7 @@ export function FactoryView() {
         </div>
 
         {!isLoading && floor.items.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
             <div className="paper max-w-sm rounded-lg p-5 text-center">
               <div className="font-display text-2xl">An empty floor</div>
               <p className="mt-1 text-sm opacity-80">No routines yet. Switch to <b>Build</b> and type a routine name to drop your first machine.</p>
@@ -549,86 +718,147 @@ export function FactoryView() {
       </div>
 
       {/* overlays */}
-      <div className="pointer-events-none absolute left-3 right-3 top-3 z-20 flex items-start justify-between gap-3" data-ui>
-        <Hud health={health} round={resetCount} left={stats.left} done={stats.done} damage={potentialDamage} unpulled={stats.unpulled} parked={stats.parked} />
-        <div className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.92)] p-1 shadow-[var(--shadow-drop)]">
-          <Button
-            size="sm" variant={build ? 'default' : 'ghost'} onClick={toggleBuild}
-            className={cn('gap-1.5', build ? 'bg-[hsl(var(--view-accent))] text-[hsl(24_30%_10%)] hover:bg-[hsl(var(--view-accent)/0.9)]' : 'text-stone-300')}
-            title="Build mode (B)"
-          >
-            {build ? <Play className="h-4 w-4" /> : <Hammer className="h-4 w-4" />}{build ? 'Run' : 'Build'}
-          </Button>
-          <Button size="sm" variant={sheetOpen ? 'secondary' : 'ghost'} onClick={() => setSheetOpen(o => !o)} className="gap-1.5 text-stone-300" title="Run sheet (L)">
-            <ListChecks className="h-4 w-4" />List
-          </Button>
-          <div className="mx-0.5 h-5 w-px bg-black/60" />
-          <Button size="icon" variant="ghost" className="h-8 w-8 text-stone-300" onClick={() => zoomAt(1 / 1.2)} aria-label="Zoom out"><ZoomOut className="h-4 w-4" /></Button>
-          <Button size="icon" variant="ghost" className="h-8 w-8 text-stone-300" onClick={() => zoomAt(1.2)} aria-label="Zoom in"><ZoomIn className="h-4 w-4" /></Button>
-          <Button size="icon" variant="ghost" className="h-8 w-8 text-stone-300" onClick={fitView} aria-label="Fit floor (F)" title="Fit floor (F)"><Maximize className="h-4 w-4" /></Button>
-        </div>
-      </div>
-
-      <div className="pointer-events-none absolute bottom-3 left-3 top-24 z-20 flex" data-ui>
-        <AnimatePresence>
-          {build && <BuildTray unplaced={unplaced} onStartPlace={startPlace} onCreateRoutine={createRoutine} onAutoLayout={relayout} />}
-        </AnimatePresence>
-        {!build && stored && unplaced.length > 0 && (
-          <button
-            type="button" onClick={toggleBuild}
-            className="pointer-events-auto self-end rounded-md border border-black/60 bg-[hsl(24_10%_9%/0.92)] px-3 py-1.5 text-xs text-amber-200 shadow-[var(--shadow-drop)]"
-          >
-            {unplaced.length} routine{unplaced.length === 1 ? '' : 's'} not on the floor yet · Build
-          </button>
-        )}
-      </div>
-
-      <div className="pointer-events-none absolute bottom-36 right-3 top-24 z-20 flex flex-col items-end gap-3" data-ui>
-        <AnimatePresence>
-          {build && selectedNode && (
-            <Inspector
-              node={selectedNode}
-              outgoing={(selectedNode.factoryOut ?? []).map(b => ({ to: b.to, port: b.port ?? null })).filter(b => nodes[b.to])}
-              labelOf={id => nodes[id]?.label ?? '?'}
-              onRename={l => rename(selectedNode.id, l)}
-              onClose={() => setSelected(null)}
-              onUnplace={() => unplace(selectedNode.id)}
-              onDeleteLever={() => deleteLever(selectedNode.id)}
-              onSetOutputs={outs => setOutputs(selectedNode.id, outs)}
-              onRemoveBelt={(to, port) => removeBelt(selectedNode.id, to, port)}
+      {phone ? (
+        <>
+          <div className="pointer-events-none absolute left-2 right-2 top-2 z-20 flex justify-center" data-ui>
+            <Hud compact health={health} round={resetCount} left={stats.left} done={stats.done} damage={potentialDamage} unpulled={stats.unpulled} parked={stats.parked} />
+          </div>
+          {/* thumb row: tools on the left, the big red button on the right */}
+          {!sheetOverlay && (
+            <div
+              className="pointer-events-none absolute inset-x-3 z-20 flex items-end justify-between gap-2"
+              style={{ bottom: 'calc(10px + var(--app-bottom-inset, 0px))' }}
+              data-ui
+            >
+              <FactoryToolbar
+                compact build={build} sheetOpen={sheetOpen} unplacedCount={stored ? unplaced.length : 0}
+                onBuild={toggleBuild} onList={() => setSheetOpen(o => !o)} onFit={fitView}
+              />
+              {!build && nextRound}
+            </div>
+          )}
+          <AnimatePresence>
+            {sheetOverlay && (
+              <PhoneSheet key={sheetOverlay}>
+                {sheetOverlay === 'inspector' ? inspector : sheetOverlay === 'list' ? runSheet : tray}
+              </PhoneSheet>
+            )}
+          </AnimatePresence>
+          {build && sheetOverlay === 'tray' && !ghost && (
+            <div className="pointer-events-none absolute left-1/2 top-[58px] z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/65 px-3 py-1 text-[11px] text-stone-300" data-ui>
+              Drag machines · drag the orange dot to belt · tap a belt to remove
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="pointer-events-none absolute left-3 right-3 top-3 z-20 flex items-start justify-between gap-3" data-ui>
+            <Hud health={health} round={resetCount} left={stats.left} done={stats.done} damage={potentialDamage} unpulled={stats.unpulled} parked={stats.parked} />
+            <FactoryToolbar
+              build={build} sheetOpen={sheetOpen} onBuild={toggleBuild} onList={() => setSheetOpen(o => !o)} onFit={fitView}
+              onZoomIn={() => zoomAt(1.2)} onZoomOut={() => zoomAt(1 / 1.2)}
             />
-          )}
-          {sheetOpen && !(build && selectedNode) && (
-            <RunSheet rows={sheetRows} onToggle={toggleNodeCheck} onPull={pullLever} onClose={() => setSheetOpen(false)} />
-          )}
-        </AnimatePresence>
-      </div>
+          </div>
 
-      <div className="absolute bottom-4 right-4 z-20" data-ui>
-        <NextRoundButton
-          damage={potentialDamage}
-          left={stats.left}
-          levers={leverCount}
-          onReset={withDamage => (withDamage ? manualDailyReset() : manualDailyResetNoDamage())}
-        />
-      </div>
+          <div className="pointer-events-none absolute left-3 top-24 z-20 flex" style={{ bottom: 'calc(12px + var(--app-bottom-inset, 0px))' }} data-ui>
+            <AnimatePresence>{tray}</AnimatePresence>
+            {!build && stored && unplaced.length > 0 && (
+              <button
+                type="button" onClick={toggleBuild}
+                className="pointer-events-auto self-end rounded-md border border-black/60 bg-[hsl(24_10%_9%/0.92)] px-3 py-1.5 text-xs text-amber-200 shadow-[var(--shadow-drop)] pointer-coarse:min-h-11"
+              >
+                {unplaced.length} routine{unplaced.length === 1 ? '' : 's'} not on the floor yet · Build
+              </button>
+            )}
+          </div>
 
-      {build && !isLoading && floor.items.length > 0 && (
-        <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs text-stone-300" data-ui>
-          Build mode · drag machines to move · drag the orange dot to lay a belt · click a belt to remove · Esc to finish
-        </div>
+          <div className="pointer-events-none absolute right-3 top-24 z-20 flex flex-col items-end gap-3" style={{ bottom: 'calc(9rem + var(--app-bottom-inset, 0px))' }} data-ui>
+            <AnimatePresence>
+              {inspector}
+              {runSheet}
+            </AnimatePresence>
+          </div>
+
+          <div className="absolute right-4 z-20" style={{ bottom: 'calc(16px + var(--app-bottom-inset, 0px))' }} data-ui>
+            {nextRound}
+          </div>
+
+          {build && !isLoading && floor.items.length > 0 && (
+            <div className="pointer-events-none absolute left-1/2 z-10 hidden -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs text-stone-300 xl:block" style={{ bottom: 'calc(16px + var(--app-bottom-inset, 0px))' }} data-ui>
+              Build mode · drag machines to move · drag the orange dot to lay a belt · {coarse ? 'tap' : 'click'} a belt to remove · {coarse ? 'Run to finish' : 'Esc to finish'}
+            </div>
+          )}
+        </>
       )}
 
       {ghost && (
         <div
           className="pointer-events-none fixed z-50 flex items-center justify-center rounded-[10px] border border-[hsl(var(--view-accent))] bg-[hsl(30_6%_22%)] px-3 text-sm font-semibold text-stone-100 shadow-[var(--shadow-drop)]"
-          style={{ left: ghost.x - (MACHINE_W * vp.scale) / 2, top: ghost.y - (MACHINE_H * vp.scale) / 2, width: MACHINE_W * vp.scale, height: MACHINE_H * vp.scale, transform: 'rotate(-2deg)' }}
+          style={{ left: ghost.x - (MACHINE_W * vp.scale) / 2, top: ghost.y - (MACHINE_H * vp.scale) / 2 - (ghost.touch ? GHOST_LIFT : 0), width: MACHINE_W * vp.scale, height: MACHINE_H * vp.scale, transform: 'rotate(-2deg)' }}
         >
           <span className="truncate">{ghost.lever ? 'Lever' : ghost.label}</span>
         </div>
       )}
     </div>
   );
+}
+
+/** Build / List / Fit (+ zoom on desktop). On phones it is a thumb-height pill at the bottom. */
+function FactoryToolbar({ build, sheetOpen, onBuild, onList, onFit, onZoomIn, onZoomOut, compact, unplacedCount = 0 }: {
+  build: boolean; sheetOpen: boolean; onBuild: () => void; onList: () => void; onFit: () => void;
+  onZoomIn?: () => void; onZoomOut?: () => void; compact?: boolean; unplacedCount?: number;
+}) {
+  const btn = compact ? 'h-11 min-w-11 px-3 text-[15px]' : 'pointer-coarse:h-11';
+  const icon = compact ? 'h-11 w-11' : 'h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11';
+  return (
+    <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-black/60 bg-[hsl(24_10%_9%/0.94)] p-1 shadow-[var(--shadow-drop)]" data-testid="factory-toolbar">
+      <Button
+        size="sm" variant={build ? 'default' : 'ghost'} onClick={onBuild}
+        className={cn('relative gap-1.5', btn, build ? 'bg-[hsl(var(--view-accent))] text-[hsl(24_30%_10%)] hover:bg-[hsl(var(--view-accent)/0.9)]' : 'text-stone-300')}
+        title="Build mode (B)"
+      >
+        {build ? <Play className="h-4 w-4" /> : <Hammer className="h-4 w-4" />}{build ? 'Run' : 'Build'}
+        {!build && unplacedCount > 0 && (
+          <span className="absolute -right-1 -top-1 min-w-[18px] rounded-full bg-amber-400 px-1 text-center text-[10px] font-bold leading-[18px] text-black" title={`${unplacedCount} routines not on the floor yet`}>{unplacedCount}</span>
+        )}
+      </Button>
+      <Button size="sm" variant={sheetOpen ? 'secondary' : 'ghost'} onClick={onList} className={cn('gap-1.5 text-stone-300', btn)} title="Run sheet (L)">
+        <ListChecks className="h-4 w-4" />List
+      </Button>
+      <div className="mx-0.5 h-5 w-px bg-black/60" />
+      {onZoomOut && <Button size="icon" variant="ghost" className={cn(icon, 'text-stone-300')} onClick={onZoomOut} aria-label="Zoom out"><ZoomOut className="h-4 w-4" /></Button>}
+      {onZoomIn && <Button size="icon" variant="ghost" className={cn(icon, 'text-stone-300')} onClick={onZoomIn} aria-label="Zoom in"><ZoomIn className="h-4 w-4" /></Button>}
+      <Button size="icon" variant="ghost" className={cn(icon, 'text-stone-300')} onClick={onFit} aria-label="Fit floor (F)" title="Fit floor (F)"><Maximize className="h-4 w-4" /></Button>
+    </div>
+  );
+}
+
+/** Phone bottom sheet that holds the tray / inspector / run sheet (each panel brings its own close button). */
+function PhoneSheet({ children }: { children: React.ReactNode }) {
+  return (
+    <motion.div
+      className="absolute inset-x-0 bottom-0 z-30 flex max-h-[62%] flex-col"
+      initial={{ y: '100%' }}
+      animate={{ y: 0 }}
+      exit={{ y: '100%' }}
+      transition={{ type: 'spring', stiffness: 420, damping: 38 }}
+      data-ui
+      data-testid="factory-phone-sheet"
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function useCoarsePointer() {
+  const [coarse, setCoarse] = useState(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
+  useEffect(() => {
+    const m = window.matchMedia('(pointer: coarse)');
+    const on = () => setCoarse(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return coarse;
 }
 
 function stripBeltsTo(ns: Record<string, SkillNode>, id: string) {

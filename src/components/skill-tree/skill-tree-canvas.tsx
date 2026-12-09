@@ -1407,7 +1407,7 @@ export function SkillTreeCanvas() {
             </div>
 
             {/* Instructions overlay */}
-            <div className="absolute bottom-4 left-4 z-20 text-xs text-slate-500 pointer-events-none p-2 bg-black/50 rounded hidden md:block">
+            <div className="absolute bottom-4 left-4 z-20 text-xs text-slate-500 pointer-events-none p-2 bg-black/50 rounded hidden md:pointer-fine:block" style={{ marginBottom: 'var(--app-bottom-inset, 0px)' }}>
                 {isEditMode ? (
                     <>
                         <p><strong>Drag from Toolbar:</strong> Add nodes to canvas</p>
@@ -1456,7 +1456,7 @@ export function SkillTreeCanvas() {
             </div>
             
             {/* Mobile Touch Instructions */}
-            <div className="absolute bottom-4 left-4 z-20 text-xs text-slate-500 pointer-events-none p-2 bg-black/50 rounded md:hidden">
+            <div className="absolute bottom-4 left-4 z-20 text-xs text-slate-500 pointer-events-none p-2 bg-black/50 rounded md:pointer-fine:hidden" style={{ marginBottom: 'var(--app-bottom-inset, 0px)' }}>
                 {isEditMode ? (
                     <>
                         <p><strong>Tap Node:</strong> {activeTool === 'delete' ? 'Delete' : activeTool === 'highlighter' ? 'Toggle Highlight' : activeTool === 'textbox' ? 'Drag to Add' : 'Select'}</p>
@@ -1795,7 +1795,7 @@ export function SkillTreeCanvas() {
             </Dialog>
 
             {/* Zoom Controls and Viewport Reset - Bottom Right */}
-            <div className="absolute bottom-4 right-4 z-20 flex flex-col gap-2">
+            <div className="absolute bottom-4 right-4 z-20 flex flex-col gap-2" style={{ marginBottom: 'var(--app-bottom-inset, 0px)' }}>
                 <TooltipProvider>
                     <Tooltip>
                         <TooltipTrigger asChild>

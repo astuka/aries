@@ -1,5 +1,5 @@
 import { SkillTreeCanvas } from '@/components/skill-tree/skill-tree-canvas';
-import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar';
+import { useSidebar } from '@/components/ui/sidebar';
 import { TasksView } from '@/components/todos/tasks-view';
 import { LibraryView } from '@/views/library';
 import { useEffect, useState } from 'react';
@@ -10,8 +10,7 @@ import { ScheduleView } from '@/views/schedule';
 import { ReviewsView } from '@/views/reviews';
 import { SkillTreeView } from '@/views/skills';
 import { AchievementsView } from '@/views/achievements';
-
-const MOBILE_HEADER_HEIGHT = '3.5rem';
+import { MobileTabBar } from '@/components/dashboard/mobile-tab-bar';
 
 function ViewBody({ view }: { view: AppView }) {
   switch (view) {
@@ -45,19 +44,34 @@ export function DashboardPage() {
     return () => { window.removeEventListener(NAV_EVENT, sync); window.removeEventListener('popstate', sync); };
   }, []);
 
-  const left = isMobile ? '0px' : state === 'expanded' ? 'var(--sidebar-width, 16rem)' : 'var(--sidebar-width-icon, 3rem)';
+  // html[data-shell] drives the shell CSS variables (--app-tabbar-h, --app-bottom-inset; see globals.css).
+  useEffect(() => {
+    document.documentElement.dataset.shell = isMobile ? 'phone' : 'rail';
+  }, [isMobile]);
+
+  const left = isMobile
+    ? 'env(safe-area-inset-left, 0px)'
+    : state === 'expanded' ? 'var(--sidebar-width, 16rem)' : 'var(--sidebar-width-icon, 3rem)';
 
   return (
     <>
-      <header className="fixed top-0 left-0 right-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background p-2 md:hidden">
-        <SidebarTrigger />
-      </header>
+      {/* phones: paint the status-bar strip (standalone web app uses a translucent status bar) */}
+      {isMobile && <div aria-hidden className="fixed inset-x-0 top-0 z-30 bg-background" style={{ height: 'var(--app-top-inset)' }} />}
       <div
-        className="fixed overflow-hidden bg-background"
-        style={{ top: isMobile ? MOBILE_HEADER_HEIGHT : '0px', left, right: '0px', bottom: '0px', transition: 'left 200ms ease-linear' }}
+        className="fixed overflow-hidden overscroll-none bg-background"
+        data-testid="view-container"
+        style={{
+          top: isMobile ? 'var(--app-top-inset)' : '0px',
+          left,
+          right: isMobile ? 'env(safe-area-inset-right, 0px)' : '0px',
+          bottom: isMobile ? 'var(--app-tabbar-h)' : '0px',
+          transition: 'left 200ms ease-linear',
+          overflow: 'clip', // the container itself must never scroll (focus/scrollIntoView on iOS)
+        }}
       >
         <ViewBody view={view} />
       </div>
+      {isMobile && <MobileTabBar />}
     </>
   );
 }

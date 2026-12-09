@@ -40,12 +40,12 @@ export function SidebarNav() {
             aria-current={on ? 'page' : undefined}
             className={cn(
               'group relative flex items-center gap-3 rounded-md text-sm transition-colors',
-              collapsed ? 'h-9 w-9 justify-center' : 'h-9 w-full px-2',
+              collapsed ? 'h-9 w-9 justify-center pointer-coarse:h-11 pointer-coarse:w-11' : 'h-9 w-full px-2 pointer-coarse:h-11',
               on ? 'bg-sidebar-accent text-[hsl(var(--view-accent))]' : 'text-sidebar-foreground/60 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
             )}
           >
-            {on && <span aria-hidden className="absolute -left-[5px] top-2 bottom-2 w-[3px] rounded-full bg-[hsl(var(--view-accent))]" />}
-            <Icon className="h-[18px] w-[18px] shrink-0" />
+            {on && <span aria-hidden className="absolute -left-[5px] pointer-coarse:-left-[6px] top-2 bottom-2 w-[3px] rounded-full bg-[hsl(var(--view-accent))]" />}
+            <Icon className="h-[18px] w-[18px] shrink-0 pointer-coarse:h-5 pointer-coarse:w-5" />
             {!collapsed && <span className="truncate">{v.label}</span>}
           </button>
         );

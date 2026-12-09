@@ -29,7 +29,7 @@ export function SearchButton() {
           variant="ghost"
           size="icon"
           onClick={() => setIsOpen(true)}
-          className="w-full"
+          className="w-full pointer-coarse:h-11"
           title="Search (⌘K)"
         >
           <Search className="h-4 w-4" />

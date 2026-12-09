@@ -81,22 +81,22 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[90vh] flex flex-col bg-slate-900 border-slate-700 text-white">
+      <DialogContent className="max-w-3xl max-h-[90dvh] flex flex-col">
         <DialogHeader className="shrink-0">
-          <DialogTitle className="flex items-center gap-2 text-white">
-            <Inbox className="h-5 w-5" />
+          <DialogTitle className="flex items-center gap-2 font-display text-xl">
+            <Inbox className="h-5 w-5 text-primary" />
             Inbox
           </DialogTitle>
-          <DialogDescription className="text-slate-400">
+          <DialogDescription className="text-muted-foreground">
             Capture ideas quickly and add them to your skill tree later
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-4 overflow-y-auto flex-1 min-h-0 py-4">
           {/* Add New Item Form */}
-          <div className="shrink-0 space-y-3 p-4 rounded-lg bg-slate-800 border border-slate-700">
+          <div className="shrink-0 space-y-3 p-4 rounded-lg bg-card border border-border">
             <div className="space-y-2">
-              <Label htmlFor="name" className="text-slate-300">Name *</Label>
+              <Label htmlFor="name" className="text-foreground/80">Name *</Label>
               <Input
                 id="name"
                 placeholder="Enter a name for your idea..."
@@ -107,11 +107,11 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                     handleSubmit();
                   }
                 }}
-                className="bg-slate-900 border-slate-700 text-white placeholder:text-slate-500"
+                className="h-11 text-base md:h-10 md:text-sm"
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="url" className="text-slate-300">URL (optional)</Label>
+              <Label htmlFor="url" className="text-foreground/80">URL (optional)</Label>
               <Input
                 id="url"
                 type="url"
@@ -123,27 +123,27 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                     handleSubmit();
                   }
                 }}
-                className="bg-slate-900 border-slate-700 text-white placeholder:text-slate-500"
+                className="h-11 text-base md:h-10 md:text-sm"
               />
             </div>
             <Button
               onClick={handleSubmit}
               disabled={!nameInput.trim() || isLoading}
-              className="w-full bg-blue-600 hover:bg-blue-500"
+              className="w-full h-11 md:h-10"
             >
               <Plus className="mr-2 h-4 w-4" />
               Add to Inbox
             </Button>
           </div>
 
-          <Separator className="shrink-0 bg-slate-700" />
+          <Separator className="shrink-0" />
 
           {/* Inbox Items List */}
           <div className="flex flex-col gap-2 flex-1 min-h-0">
-            <h4 className="shrink-0 text-sm font-medium text-slate-300">Inbox Items ({items.length})</h4>
-            <ScrollArea className="flex-1 rounded-md border border-slate-700 p-4 bg-slate-800/50">
+            <h4 className="shrink-0 text-sm font-medium text-foreground/80">Inbox Items ({items.length})</h4>
+            <ScrollArea className="flex-1 rounded-md border border-border p-3 sm:p-4 bg-card/50">
               {items.length === 0 ? (
-                <p className="text-sm text-slate-500 text-center py-8">
+                <p className="text-sm text-muted-foreground text-center py-8">
                   Your inbox is empty. Add an item above to get started!
                 </p>
               ) : (
@@ -151,13 +151,13 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                   {items.map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-start gap-3 p-3 rounded-md bg-slate-900 border border-slate-700 hover:border-slate-600 transition-colors"
+                      className="flex items-start gap-3 p-3 rounded-md bg-background border border-border transition-colors"
                     >
                       <div className="flex-1 space-y-2">
                         <div className="flex items-start gap-2">
-                          <p className="text-sm font-medium text-white wrap-break-word flex-1">{item.name}</p>
+                          <p className="text-sm font-medium wrap-break-word flex-1">{item.name}</p>
                           {item.url && (
-                            <Badge variant="secondary" className="bg-slate-800 text-slate-300 text-xs shrink-0">
+                            <Badge variant="secondary" className="text-xs shrink-0">
                               URL
                             </Badge>
                           )}
@@ -167,13 +167,13 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                             href={item.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-xs text-blue-400 hover:text-blue-300 truncate block max-w-md"
+                            className="text-xs text-primary hover:underline truncate block max-w-[60vw] sm:max-w-md"
                           >
                             {item.url}
                           </a>
                         )}
                         <div className="flex items-center gap-2">
-                          <Label htmlFor={`category-${item.id}`} className="text-xs text-slate-400">
+                          <Label htmlFor={`category-${item.id}`} className="text-xs text-muted-foreground">
                             Category:
                           </Label>
                           <Select
@@ -182,17 +182,17 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                           >
                             <SelectTrigger
                               id={`category-${item.id}`}
-                              className="w-[140px] h-8 text-xs bg-slate-800 border-slate-600 text-slate-300"
+                              className="w-[140px] h-8 text-xs pointer-coarse:h-10"
                             >
                               <SelectValue placeholder="Select category" />
                             </SelectTrigger>
-                            <SelectContent className="bg-slate-800 border-slate-700">
-                              <SelectItem value="none" className="text-slate-300">None</SelectItem>
+                            <SelectContent>
+                              <SelectItem value="none" className="text-foreground/80">None</SelectItem>
                               {nodeCategoryOptions.map((option) => (
                                 <SelectItem
                                   key={option.value}
                                   value={option.value}
-                                  className="text-slate-300"
+                                  className="text-foreground/80"
                                 >
                                   {option.label}
                                 </SelectItem>
@@ -205,11 +205,7 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                         <Button
                           onClick={() => handleAddToMap(item)}
                           disabled={!item.nodeCategory}
-                          className={`h-8 px-3 text-xs ${
-                            item.nodeCategory
-                              ? "bg-green-600 hover:bg-green-500"
-                              : "bg-slate-700 text-slate-500 cursor-not-allowed"
-                          }`}
+                          className="h-8 px-3 text-xs pointer-coarse:h-10"
                         >
                           <MapPin className="mr-1 h-3 w-3" />
                           Add to map
@@ -218,7 +214,7 @@ export function InboxModal({ open, onOpenChange, onAddToMap }: InboxModalProps) 
                           variant="ghost"
                           size="sm"
                           onClick={() => deleteItem(item.id)}
-                          className="h-8 w-full text-slate-500 hover:text-red-400 hover:bg-slate-700"
+                          className="h-8 w-full text-muted-foreground hover:text-destructive pointer-coarse:h-10"
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>

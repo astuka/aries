@@ -5,11 +5,12 @@ import { Heart } from 'lucide-react';
 import { useMemo } from 'react';
 import { useSidebar } from '@/components/ui/sidebar';
 
-export function FinalHealthCalculator() {
+export function FinalHealthCalculator({ expanded = false }: { expanded?: boolean } = {}) {
   // potentialDamage honours Star Map status parking and factory lever parking (use-skill-tree).
   const { potentialDamage, isLoading: skillTreeLoading } = useSkillTree();
   const { user, isLoading: userLoading } = useUser();
-  const { state } = useSidebar();
+  const { state: sidebarState } = useSidebar();
+  const state = expanded ? 'expanded' : sidebarState;
 
   const finalHealth = useMemo(() => {
     if (skillTreeLoading || userLoading) return null;
