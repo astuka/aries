@@ -2,7 +2,8 @@
 import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Heart, Factory as FactoryIcon, Plus, Trash2, X, Undo2, ListChecks, ToggleLeft, Check, Cog } from 'lucide-react';
-import type { SkillNode } from '@/lib/types';
+import type { SkillNode, SkillNodeStatus } from '@/lib/types';
+import { STATUS_STYLE } from '@/lib/node-status';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -118,8 +119,10 @@ type PlacePoint = { clientX: number; clientY: number; pointerType?: string };
 const SHEET = 'pointer-events-auto flex w-full flex-col overflow-hidden rounded-t-2xl border-t border-black/60 bg-[hsl(24_10%_9%/0.97)] shadow-[0_-14px_30px_-12px_hsl(0_0%_0%/0.9)]';
 const SHEET_PAD = { paddingBottom: 'var(--app-bottom-inset, 0px)' } as const;
 
-export function BuildTray({ unplaced, onStartPlace, onTapPlace, onCreateRoutine, onAutoLayout, onDone, compact, hidden }: {
+export function BuildTray({ unplaced, onStartPlace, onTapPlace, onCreateRoutine, onAutoLayout, onDone, compact, hidden, dropHot }: {
   unplaced: SkillNode[];
+  /** a machine is being dragged over the tray: releasing sends it back off the floor */
+  dropHot?: boolean;
   onStartPlace: (pt: PlacePoint, kind: 'routine' | 'lever', id: string | null, label: string) => void;
   onTapPlace: (kind: 'routine' | 'lever', id: string | null, label: string) => void;
   onCreateRoutine: (label: string) => void;
@@ -142,11 +145,19 @@ export function BuildTray({ unplaced, onStartPlace, onTapPlace, onCreateRoutine,
       transition={{ type: 'spring', stiffness: 420, damping: 38 }}
       className={cn(
         compact ? SHEET : 'pointer-events-auto flex max-h-full w-64 flex-col overflow-hidden rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] shadow-[var(--shadow-drop)]',
+        'relative',
         hidden && 'pointer-events-none',
+        dropHot && 'ring-2 ring-[hsl(var(--view-accent))]',
       )}
       style={compact ? SHEET_PAD : undefined}
       data-testid="factory-tray"
+      data-drop-hot={dropHot ? 'true' : undefined}
     >
+      {dropHot && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[hsl(24_10%_9%/0.85)] px-6 text-center font-display text-lg view-accent">
+          Drop to send it back off the floor
+        </div>
+      )}
       {compact && <Grabber />}
       <div className={cn('flex items-start gap-2 border-b border-black/50 px-3', compact ? 'pb-2' : 'py-2')}>
         <div className="min-w-0 flex-1">
@@ -178,12 +189,17 @@ export function BuildTray({ unplaced, onStartPlace, onTapPlace, onCreateRoutine,
       <div className="flex items-center justify-between px-3 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">
         <span>Routines off the floor ({unplaced.length})</span>
       </div>
-      <div className="px-3 pt-1 text-[11px] leading-snug text-stone-500">They live on the Achievements map. Drag or tap one to make it a machine here; select a machine and send it back to take it off.</div>
+      <div className="px-3 pt-1 text-[11px] leading-snug text-stone-500">Every routine in your tree that isn't a machine yet (new routines show up here too). Drag or tap one onto the floor; drag a machine back here, or select it and use Send back, to take it off.</div>
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain p-3 pt-2">
         {unplaced.length === 0 && <div className="text-xs text-stone-500">Every routine is on the floor.</div>}
         {unplaced.map(n => (
-          <TrayPart key={n.id} {...part('routine', n.id, n.label)} icon={<Cog className="h-4 w-4" />} compact={compact}>
-            <span className="truncate">{n.label}</span>
+          <TrayPart key={n.id} {...part('routine', n.id, n.label)} icon={<Cog className="h-4 w-4" />} compact={compact} offFloorId={n.id}>
+            <span className="min-w-0 flex-1 truncate">{n.label}</span>
+            {n.status && (
+              <span className="shrink-0 rounded px-1 text-[10px] font-semibold" style={{ color: STATUS_STYLE[n.status]?.color, background: 'hsl(0 0% 0% / 0.35)' }}>
+                {STATUS_STYLE[n.status]?.label ?? n.status}
+              </span>
+            )}
           </TrayPart>
         ))}
       </div>
@@ -200,8 +216,8 @@ function Grabber() {
 
 /** A draggable tray part. Mouse: drag at once. Touch/pen: a quick tap places it mid-floor; press and
  *  hold (~220 ms) picks it up to drag; moving before that scrolls the list instead. */
-function TrayPart({ children, icon, onPick, onTap, accent, compact }: {
-  children: React.ReactNode; icon: React.ReactNode; onPick: (pt: PlacePoint) => void; onTap: () => void; accent?: boolean; compact?: boolean;
+function TrayPart({ children, icon, onPick, onTap, accent, compact, offFloorId }: {
+  children: React.ReactNode; icon: React.ReactNode; onPick: (pt: PlacePoint) => void; onTap: () => void; accent?: boolean; compact?: boolean; offFloorId?: string;
 }) {
   const pending = useRef<{ x: number; y: number; timer: number; picked: boolean; id: number } | null>(null);
   const [armed, setArmed] = useState(false);
@@ -234,6 +250,7 @@ function TrayPart({ children, icon, onPick, onTap, accent, compact }: {
     <div
       role="button"
       tabIndex={0}
+      data-off-floor={offFloorId}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -256,7 +273,7 @@ function TrayPart({ children, icon, onPick, onTap, accent, compact }: {
 }
 
 // ---------------------------------------------------------------- Inspector
-export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplace, onDeleteLever, onSetOutputs, onRemoveBelt, compact }: {
+export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplace, onSetStatus, onDeleteLever, onSetOutputs, onRemoveBelt, compact }: {
   compact?: boolean;
   node: SkillNode;
   outgoing: Array<{ to: string; port: string | null }>;
@@ -264,6 +281,7 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
   onRename: (label: string) => void;
   onClose: () => void;
   onUnplace: () => void;
+  onSetStatus: (status: SkillNodeStatus | null) => void;
   onDeleteLever: () => void;
   onSetOutputs: (outs: Array<{ id: string; label: string }>) => void;
   onRemoveBelt: (to: string, port: string | null) => void;
@@ -289,6 +307,7 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
         <button type="button" onClick={onClose} className="-mr-2 flex h-9 w-9 items-center justify-center text-stone-500 hover:text-stone-200 pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Close inspector"><X className="h-4 w-4" /></button>
       </div>
       <BlurInput key={`l-${node.id}`} value={node.label} onCommit={onRename} aria-label="Label" />
+      {!lever && <StatusSwitch status={node.status ?? null} onSetStatus={onSetStatus} />}
       {lever && (
         <div className="space-y-1.5">
           <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">Outputs (one is chosen per round)</div>
@@ -323,9 +342,44 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
       {lever ? (
         <Button variant="destructive" size="sm" className="w-full pointer-coarse:h-11" onClick={onDeleteLever}><Trash2 className="mr-1 h-3.5 w-3.5" />Delete lever</Button>
       ) : (
-        <Button variant="outline" size="sm" className="w-full pointer-coarse:h-11" onClick={onUnplace} title="Keeps the routine, its status and streak; it shows on the Achievements map instead">Take off the factory (moves to Achievements)</Button>
+        <div className="space-y-1 border-t border-black/50 pt-3">
+          <Button
+            variant="outline" size="sm" data-testid="factory-send-back"
+            className="w-full gap-1.5 border-stone-600 bg-white/5 text-stone-100 hover:bg-white/10 pointer-coarse:h-11"
+            onClick={onUnplace}
+          ><Undo2 className="h-3.5 w-3.5" />Send back to Routines off the floor</Button>
+          <div className="text-[11px] leading-snug text-stone-500">Keeps its status and streak. You can also drag the machine onto the Parts list.</div>
+        </div>
       )}
     </motion.aside>
+  );
+}
+
+/** Draft = parked (no reset damage, no decay, not counted). Active = clears the status, so the machine counts at Next round. */
+function StatusSwitch({ status, onSetStatus }: { status: SkillNodeStatus | null; onSetStatus: (s: SkillNodeStatus | null) => void }) {
+  const active = !status;
+  const other = status && status !== 'draft' ? STATUS_STYLE[status]?.label ?? status : null;
+  const seg = (on: boolean) => cn(
+    'flex-1 rounded-[5px] px-2 py-1 text-sm font-semibold transition-colors pointer-coarse:min-h-10',
+    on ? 'bg-[hsl(var(--view-accent))] text-[hsl(24_30%_10%)]' : 'text-stone-400 hover:text-stone-200',
+  );
+  return (
+    <div className="space-y-1.5">
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">Status</div>
+      <div
+        role="switch" aria-checked={active} aria-label="Active (off = draft)" data-testid="factory-status-toggle" tabIndex={0}
+        onClick={() => onSetStatus(active ? 'draft' : null)}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSetStatus(active ? 'draft' : null); } }}
+        className="flex cursor-pointer gap-1 rounded-md border border-black/60 bg-black/30 p-1"
+      >
+        <span className={seg(status === 'draft')}>Draft</span>
+        <span className={seg(active)}>Active</span>
+      </div>
+      <div className="text-[11px] leading-snug text-stone-500">
+        {other ? <>Status is <b className="text-stone-300">{other}</b> (parked). </> : null}
+        {active ? 'Counts at Next round: unfinished costs health.' : 'Parked: no reset damage, no decay.'}
+      </div>
+    </div>
   );
 }
 
