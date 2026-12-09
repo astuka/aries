@@ -9,7 +9,7 @@ import { Hammer, ListChecks, Maximize, ZoomIn, ZoomOut, Play } from 'lucide-reac
 import { useSkillTree } from '@/hooks/use-skill-tree';
 import { useUser } from '@/hooks/use-user';
 import { isLever, isOnFactory, isPlaced } from '@/lib/node-status';
-import type { SkillNode } from '@/lib/types';
+import type { SkillNode, SkillNodeStatus } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
@@ -38,6 +38,12 @@ type SafariGestureEvent = UIEvent & { scale: number; clientX: number; clientY: n
 const MIN_SCALE = 0.3;
 const GHOST_LIFT = 36; // px the dragged tray part floats above a finger
 const MAX_SCALE = 1.8;
+
+/** Is this screen point over the Build tray (the "Routines off the floor" list)? */
+function overTray(x: number, y: number): boolean {
+  const r = document.querySelector('[data-testid=factory-tray]')?.getBoundingClientRect();
+  return !!r && r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
 const newOutId = () => crypto.randomUUID().slice(0, 8);
 
 export function FactoryView() {
@@ -58,6 +64,7 @@ export function FactoryView() {
   const [beltDraft, setBeltDraft] = useState<{ from: string; port: string | null; x: number; y: number } | null>(null);
   const [ghost, setGhost] = useState<{ label: string; lever: boolean; x: number; y: number; touch?: boolean } | null>(null);
   const [panning, setPanning] = useState(false);
+  const [trayHot, setTrayHot] = useState(false); // a dragged machine is over the Build tray
 
   const floorRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -312,6 +319,11 @@ export function FactoryView() {
     mutateNodes(ns => (ns[id] ? { ...ns, [id]: { ...ns[id], label } } : ns));
   }, [mutateNodes]);
 
+  // Draft <-> Active from the inspector. null clears the status (the machine counts at Next round).
+  const setStatus = useCallback((id: string, status: SkillNodeStatus | null) => {
+    mutateNodes(ns => (ns[id] ? { ...ns, [id]: { ...ns[id], status } } : ns));
+  }, [mutateNodes]);
+
   const setOutputs = useCallback((id: string, outs: Array<{ id: string; label: string }>) => {
     mutateNodes(ns => {
       const n = ns[id];
@@ -473,6 +485,8 @@ export function FactoryView() {
       if (far(g.sx, g.sy)) toPan(g.sx, g.sy);
     } else if (g.kind === 'drag') {
       setDrag({ id: g.id, dx: (e.clientX - g.sx) / vp.scale, dy: (e.clientY - g.sy) / vp.scale });
+      const hot = !isLever(nodes[g.id]) && overTray(e.clientX, e.clientY);
+      setTrayHot(h => (h === hot ? h : hot));
     } else if (g.kind === 'belt') {
       const w = toWorld(e.clientX, e.clientY);
       setBeltDraft(d => (d ? { ...d, x: w.x, y: w.y } : d));
@@ -516,7 +530,10 @@ export function FactoryView() {
     } else if (g.kind === 'drag') {
       const it = itemById.get(g.id);
       setDrag(null);
+      setTrayHot(false);
       if (!it || cancelled) return;
+      // dropped on the Parts list: back to "Routines off the floor"
+      if (!it.lever && overTray(e.clientX, e.clientY)) { unplace(g.id); return; }
       const dc = Math.round((e.clientX - g.sx) / vp.scale / CELL_W);
       const dr = Math.round((e.clientY - g.sy) / vp.scale / CELL_H);
       moveItem(g.id, Math.max(0, it.col + dc), Math.max(0, it.row + dr));
@@ -550,6 +567,26 @@ export function FactoryView() {
     window.addEventListener('pointercancel', up);
     return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
   }, []);
+
+  // Desktop/iPad: the Build tray floats over the left of the floor. When it opens, slide the floor right
+  // just enough that no machine sits under it (else the left column can't be tapped, e.g. on iPad portrait).
+  useEffect(() => {
+    if (!build || phone || floor.items.length === 0) return;
+    const id = requestAnimationFrame(() => {
+      const tray = document.querySelector('[data-testid=factory-tray]')?.getBoundingClientRect();
+      const rect = floorRef.current?.getBoundingClientRect();
+      if (!tray || !rect) return;
+      const minC = Math.min(...floor.items.map(i => i.col));
+      setVp(v => {
+        const left = rect.left + v.x + minC * CELL_W * v.scale;
+        const need = tray.right + 16 - left;
+        return need > 0 ? { ...v, x: v.x + need } : v;
+      });
+    });
+    return () => cancelAnimationFrame(id);
+    // only on entering Build mode
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [build, phone]);
 
   // ------------------------------------------------------------------ keyboard
   const toggleBuild = useCallback(() => {
@@ -608,6 +645,7 @@ export function FactoryView() {
       onRename={l => rename(selectedNode.id, l)}
       onClose={() => setSelected(null)}
       onUnplace={() => unplace(selectedNode.id)}
+      onSetStatus={s => setStatus(selectedNode.id, s)}
       onDeleteLever={() => deleteLever(selectedNode.id)}
       onSetOutputs={outs => setOutputs(selectedNode.id, outs)}
       onRemoveBelt={(to, port) => removeBelt(selectedNode.id, to, port)}
@@ -621,6 +659,7 @@ export function FactoryView() {
       unplaced={unplaced}
       compact={phone}
       hidden={!!ghost}
+      dropHot={trayHot}
       onStartPlace={startPlace}
       onTapPlace={placeAtCenter}
       onCreateRoutine={createRoutine}
