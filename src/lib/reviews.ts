@@ -45,6 +45,8 @@ export type Shape = {
   x1?: number; y1?: number; x2?: number; y2?: number;
   /** freehand: the pen path. */
   points?: [number, number][];
+  /** freehand drawn with a stylus (Apple Pencil): pressure 0..1 per point (same length as points). */
+  pressure?: number[];
   /** text shape: the words written on the image; size = font height as a fraction of image height. */
   text?: string; size?: number;
   /** Jacob's comment attached to this mark (shown in the numbered legend). */
@@ -78,7 +80,10 @@ export function normalizeShapes(shapes: Shape[]): (Shape & { bbox: { x: number; 
     .map((s, i) => {
       const o: Shape = { id: s.id, n: i + 1, type: s.type, color: s.color, stroke: s.stroke };
       if (s.type === 'arrow') Object.assign(o, { x1: r4(s.x1!), y1: r4(s.y1!), x2: r4(s.x2!), y2: r4(s.y2!) });
-      else if (s.type === 'freehand') o.points = (s.points ?? []).map(([x, y]) => [r4(x), r4(y)] as [number, number]);
+      else if (s.type === 'freehand') {
+        o.points = (s.points ?? []).map(([x, y]) => [r4(x), r4(y)] as [number, number]);
+        if (s.pressure && s.pressure.length === o.points.length) o.pressure = s.pressure.map((v) => Math.round(clamp01(v) * 100) / 100);
+      }
       else Object.assign(o, { x: r4(s.x!), y: r4(s.y!), w: r4(s.w!), h: r4(s.h!) });
       if (s.type === 'text') { o.text = s.text!.trim().slice(0, 2000); o.size = r4(s.size ?? 0.04); }
       if (s.comment?.trim()) o.comment = s.comment.trim().slice(0, 4000);
@@ -113,11 +118,49 @@ export async function sniffImage(file: Blob): Promise<ReviewMime | null> {
   return null;
 }
 
+/** iOS Safari's canvas limit is ~16.7M pixels (width x height); bigger canvases silently fail to draw/encode. */
+export const IOS_CANVAS_PIXELS = 16_000_000;
+const isAppleTouch = () => typeof navigator !== 'undefined'
+  && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1));
+export const canvasPixelLimit = () => (isAppleTouch() ? IOS_CANVAS_PIXELS : 120_000_000);
+
+async function isHeic(file: Blob) {
+  const name = (file as File).name?.toLowerCase() ?? '';
+  if (/^image\/hei[cf]/.test(file.type) || /\.(heic|heif)$/.test(name)) return true;
+  const b = new Uint8Array(await file.slice(4, 12).arrayBuffer());
+  const tag = String.fromCharCode(...b);
+  return /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/.test(tag);
+}
+
+/**
+ * Make a picked/dropped file uploadable. PNG/JPEG/WebP pass through untouched. iPhone HEIC photos: iOS Safari
+ * normally hands <input accept="image/*"> a JPEG already, but if a HEIC/HEIF still arrives (Files app, AirDrop),
+ * decode it with the browser (Safari can decode HEIC) and re-encode as JPEG (q 0.92), downscaled under the iOS
+ * canvas limit. Browsers that can't decode HEIC get a clear error instead.
+ */
+export async function prepareUpload(file: File): Promise<{ file: File; note?: string }> {
+  if (await sniffImage(file)) return { file };
+  if (!(await isHeic(file))) return { file }; // let checkImageFile explain what's wrong
+  let bmp: ImageBitmap;
+  try { bmp = await createImageBitmap(file); }
+  catch { throw new Error('This HEIC photo can\'t be read by this browser. On iPhone pick it from Photos (Safari converts it), or set Settings › Camera › Formats › Most Compatible.'); }
+  let w = bmp.width, h = bmp.height; let note: string | undefined;
+  const max = Math.min(canvasPixelLimit(), IOS_CANVAS_PIXELS);
+  if (w * h > max) { const k = Math.sqrt(max / (w * h)); note = `downscaled from ${w}×${h}`; w = Math.floor(w * k); h = Math.floor(h * k); }
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d')!.drawImage(bmp, 0, 0, w, h); bmp.close();
+  const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.92));
+  c.width = c.height = 0; // free the backing store now (iOS keeps a tight canvas memory budget)
+  if (!blob) throw new Error('Could not convert the HEIC photo to JPEG');
+  const base = (file.name || 'photo').replace(/\.[a-z0-9]+$/i, '');
+  return { file: new File([blob], `${base}.jpg`, { type: 'image/jpeg' }), note: `HEIC converted to JPEG${note ? `, ${note}` : ''}` };
+}
+
 export async function checkImageFile(file: Blob): Promise<{ mime: ReviewMime; width: number; height: number }> {
   if (file.size > MAX_REVIEW_BYTES) throw new Error(`Too big (${(file.size / 1048576).toFixed(1)} MB; max 25 MB)`);
   if (file.size === 0) throw new Error('Empty file');
   const mime = await sniffImage(file);
-  if (!mime) throw new Error('Not a PNG, JPEG or WebP image');
+  if (!mime) throw new Error('Not a PNG, JPEG, WebP (or iPhone HEIC) image');
   const bmp = await createImageBitmap(file).catch(() => { throw new Error('The image could not be decoded'); });
   const out = { mime, width: bmp.width, height: bmp.height };
   bmp.close();

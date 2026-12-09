@@ -73,6 +73,7 @@ type Props = {
 type DragState = {
   note: LibraryNote; look: BookLook; rect: DOMRect; startX: number; startY: number; gx: number; gy: number;
   started: boolean; lastX: number; tilt: number; over: boolean; el: HTMLElement;
+  pointerId: number; touch: boolean; hold: number; x: number; y: number;
 };
 
 export function Bookcase({ notes, groupBy, hitIds, firstHit, hiddenId, deskRef, onDeskHover, onOpen }: Props) {
@@ -130,25 +131,39 @@ export function Bookcase({ notes, groupBy, hitIds, firstHit, hiddenId, deskRef, 
     if (over !== d.over) { d.over = over; onDeskHover(over); }
   }, [deskRef, onDeskHover]);
 
+  // Mouse: a 6px drag lifts the book. Finger/pen: the shelf must keep scrolling, so a book only comes off the
+  // shelf after a long-press (~320ms held still) or a deliberate sideways drag; a vertical move is a scroll.
+  const clearHold = () => { const d = drag.current; if (d?.hold) { clearTimeout(d.hold); d.hold = 0; } };
+  const lift = useCallback((x: number, y: number) => {
+    const d = drag.current; if (!d || d.started) return;
+    clearHold();
+    d.started = true; suppressClick.current = true;
+    d.el.classList.remove('is-pressing');
+    setDragging({ note: d.note, look: d.look, rect: d.rect });
+    requestAnimationFrame(() => place(x, y));
+  }, [place]);
+
   useEffect(() => {
     const move = (e: PointerEvent) => {
-      const d = drag.current; if (!d) return;
+      const d = drag.current; if (!d || e.pointerId !== d.pointerId) return;
+      d.x = e.clientX; d.y = e.clientY;
       if (!d.started) {
-        if (Math.hypot(e.clientX - d.startX, e.clientY - d.startY) < 6) return;
-        d.started = true; suppressClick.current = true;
-        setDragging({ note: d.note, look: d.look, rect: d.rect });
-        requestAnimationFrame(() => place(e.clientX, e.clientY));
+        const dx = e.clientX - d.startX, dy = e.clientY - d.startY;
+        if (!d.touch) { if (Math.hypot(dx, dy) >= 6) lift(e.clientX, e.clientY); return; }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4) { lift(e.clientX, e.clientY); return; }
+        if (Math.abs(dy) > 9) { clearHold(); d.el.classList.remove('is-pressing'); drag.current = null; } // it's a scroll
         return;
       }
       place(e.clientX, e.clientY);
     };
-    const up = () => {
-      const d = drag.current; if (!d) return;
+    const up = (e: PointerEvent) => {
+      const d = drag.current; if (!d || e.pointerId !== d.pointerId) return;
+      clearHold(); d.el.classList.remove('is-pressing');
       drag.current = null;
       if (!d.started) return;
       onDeskHover(false);
       const o = overlay.current;
-      if (d.over && o) {
+      if (d.over && o && e.type !== 'pointercancel') {
         const r = o.getBoundingClientRect();
         setDragging(null);
         onOpen(d.note, r);
@@ -164,18 +179,32 @@ export function Bookcase({ notes, groupBy, hitIds, firstHit, hiddenId, deskRef, 
       }
       setTimeout(() => setDragging(null), 290);
     };
+    // Once a book is in hand, stop the finger from also scrolling the shelf (iOS honours preventDefault here).
+    const noScroll = (e: TouchEvent) => { if (drag.current?.started && e.cancelable) e.preventDefault(); };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
-    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
-  }, [place, onOpen, onDeskHover]);
+    window.addEventListener('touchmove', noScroll, { passive: false });
+    return () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      window.removeEventListener('touchmove', noScroll);
+    };
+  }, [place, lift, onOpen, onDeskHover]);
 
   const startDrag = useCallback((e: React.PointerEvent<HTMLElement>, note: LibraryNote, look: BookLook) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (drag.current) return; // a second finger
     const el = e.currentTarget;
     const rect = el.getBoundingClientRect();
-    drag.current = { note, look, rect, startX: e.clientX, startY: e.clientY, gx: e.clientX - rect.left, gy: e.clientY - rect.top, started: false, lastX: e.clientX, tilt: 0, over: false, el };
-  }, []);
+    const touch = e.pointerType !== 'mouse';
+    const d: DragState = { note, look, rect, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, gx: e.clientX - rect.left, gy: e.clientY - rect.top, started: false, lastX: e.clientX, tilt: 0, over: false, el, pointerId: e.pointerId, touch, hold: 0 };
+    drag.current = d;
+    if (touch) {
+      suppressClick.current = false;
+      el.classList.add('is-pressing');
+      d.hold = window.setTimeout(() => { if (drag.current === d && !d.started) lift(d.x, d.y); }, 320);
+    }
+  }, [lift]);
 
   const click = useCallback((e: React.MouseEvent<HTMLElement>, note: LibraryNote) => {
     if (suppressClick.current) { suppressClick.current = false; return; }
@@ -184,7 +213,7 @@ export function Bookcase({ notes, groupBy, hitIds, firstHit, hiddenId, deskRef, 
 
   const dimming = !!hitIds;
   return (
-    <div ref={scroller} onScroll={onScroll} className="lib-case-back relative h-full w-full overflow-y-auto overflow-x-hidden" aria-label="Bookcase">
+    <div ref={scroller} onScroll={onScroll} className="lib-case-back relative h-full w-full overflow-y-auto overflow-x-hidden overscroll-contain" aria-label="Bookcase">
       <div className="relative" style={{ height: Math.max(total + 24, size.h) }}>
         <div className="lib-upright absolute bottom-0 left-0 top-0" style={{ width: UPRIGHT }} />
         <div className="lib-upright absolute bottom-0 right-0 top-0" style={{ width: UPRIGHT }} />
@@ -224,6 +253,7 @@ const ShelfRow = memo(function ShelfRow({ row, hitIds, dimming, hiddenId, draggi
               title={label}
               onPointerDown={(e) => onPointerDown(e, note, look)}
               onClick={(e) => onClick(e, note)}
+              onContextMenu={(e) => e.preventDefault()}
               className={cn('lib-book', hit && 'is-hit', dimming && !hit && 'is-dim', gone && 'is-gone')}
               style={{ width: face ? look.coverW : look.w, height: face ? look.h - 4 : look.h, marginLeft: face ? 4 : 0, marginRight: face ? 6 : 0 }}
             >

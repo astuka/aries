@@ -1,5 +1,8 @@
 /* Reviews desk: dark walnut table, teal drafting mat, photo prints. Pure CSS (no external textures). */
 .review-desk {
+  /* Room the app shell's phone tab bar (if any) plus the home indicator take at the bottom. */
+  --paper-bottom: calc(var(--app-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior: none;
   background-color: #2b1a10;
   background-image:
     radial-gradient(ellipse at 50% 45%, transparent 35%, rgba(0, 0, 0, 0.55) 100%),
@@ -80,6 +83,14 @@
   border: 1px solid rgba(255, 255, 255, 0.25);
   opacity: 0.75;
 }
+/* The drawing surface: no iOS long-press callout / magnifier / text selection, no tap flash, no double-tap zoom. */
+.review-stage, .review-stage img, .review-stage svg {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.review-desk button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) {
   .review-desk * { transition: none !important; }
 }

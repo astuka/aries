@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/use-toast';
 import { NAV_EVENT, currentParam } from '@/lib/app-nav';
 import { NOTE_KINDS, createNote, searchLibrary, subscribeToNotes, type LibraryNote, type NoteKind } from '@/lib/library';
 import { cn } from '@/lib/utils';
+import { useCoarse } from './touch';
 import { Bookcase, type GroupBy } from './bookcase';
 import { Reader } from './reader';
 import { bookLook } from './book-style';
@@ -146,15 +147,15 @@ export function LibraryView() {
   return (
     <div data-view="library" className="lib-root workshop-surface relative flex h-full w-full flex-col overflow-hidden">
       {/* Top bar: always-visible search plus the mode switches */}
-      <header className="z-30 flex h-14 shrink-0 items-center gap-3 border-b border-[hsl(24_30%_6%)] bg-[linear-gradient(180deg,hsl(26_34%_14%),hsl(24_30%_10%))] px-4 shadow-[0_6px_14px_-6px_hsl(0_0%_0%/0.8)]">
-        <div className="flex items-center gap-2">
+      <header className="z-30 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[hsl(24_30%_6%)] bg-[linear-gradient(180deg,hsl(26_34%_14%),hsl(24_30%_10%))] shadow-[0_6px_14px_-6px_hsl(0_0%_0%/0.8)] px-3 py-2 sm:h-14 sm:flex-nowrap sm:px-4 sm:py-0">
+        <div className="mr-auto flex items-center gap-2 sm:mr-0">
           <LibraryIcon className="h-5 w-5 view-accent" />
           <h1 className="font-display text-lg tracking-[0.08em] text-[hsl(var(--brass))]">Library</h1>
           <span className="hidden text-xs text-muted-foreground lg:inline">
             {loaded ? NOTE_KINDS.filter((k) => counts[k]).map((k) => `${counts[k]} ${SHELF_LABEL[k].toLowerCase()}`).join(' · ') : 'Dusting the shelves…'}
           </span>
         </div>
-        <div className="relative mx-auto w-full max-w-md">
+        <div className="relative order-last w-full sm:order-none sm:mx-auto sm:max-w-md">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[hsl(var(--paper-ink)/0.55)]" />
           <input
             ref={searchRef}
@@ -163,12 +164,14 @@ export function LibraryView() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onSearchKey}
-            className="h-9 w-full rounded-full border border-[hsl(var(--paper-edge))] bg-[hsl(var(--paper))] pl-9 pr-36 text-sm text-[hsl(var(--paper-ink))] shadow-[inset_0_1px_3px_hsl(0_0%_0%/0.25)] outline-none placeholder:text-[hsl(var(--paper-ink)/0.45)] focus:ring-2 focus:ring-[hsl(var(--brass)/0.7)]"
+            enterKeyHint="search"
+            type="search"
+            className="lib-t16 h-10 w-full appearance-none rounded-full border border-[hsl(var(--paper-edge))] bg-[hsl(var(--paper))] pl-9 pr-28 text-sm sm:h-9 sm:pr-36 [&::-webkit-search-cancel-button]:hidden text-[hsl(var(--paper-ink))] shadow-[inset_0_1px_3px_hsl(0_0%_0%/0.25)] outline-none placeholder:text-[hsl(var(--paper-ink)/0.45)] focus:ring-2 focus:ring-[hsl(var(--brass)/0.7)]"
           />
           <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-[11px] text-[hsl(var(--paper-ink)/0.55)]">
-            {hits ? <span className="pointer-events-none">{hits.length ? `${hits.length} found${topHit ? ' · ⏎ opens' : ''}` : 'nothing'}</span> : <kbd className="pointer-events-none rounded border border-[hsl(var(--paper-ink)/0.3)] px-1">/</kbd>}
+            {hits ? <span className="pointer-events-none">{hits.length ? <>{hits.length} found{topHit && <span className="pointer-coarse:hidden"> · ⏎ opens</span>}</> : 'nothing'}</span> : <kbd className="pointer-events-none rounded border border-[hsl(var(--paper-ink)/0.3)] px-1 pointer-coarse:hidden">/</kbd>}
             {query && (
-              <button type="button" aria-label="Clear search" onClick={() => { setQuery(''); searchRef.current?.focus(); }} className="rounded-full p-0.5 hover:bg-[hsl(var(--paper-ink)/0.1)]">
+              <button type="button" aria-label="Clear search" onClick={() => { setQuery(''); searchRef.current?.focus(); }} className="rounded-full p-0.5 hover:bg-[hsl(var(--paper-ink)/0.1)] pointer-coarse:p-2">
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
@@ -179,7 +182,7 @@ export function LibraryView() {
             <>
               <Segmented value={groupBy} onChange={(v) => setGroupBy(v as GroupBy)} options={[{ v: 'kind', label: 'Kind', icon: <Shapes className="h-3.5 w-3.5" /> }, { v: 'tag', label: 'Tag', icon: <Tags className="h-3.5 w-3.5" /> }]} title="Shelve by" />
               <button type="button" onClick={() => setBlank(true)} title="New book (N)" aria-label="New book"
-                className="tactile inline-flex h-8 items-center gap-1.5 rounded-md border border-[hsl(var(--brass)/0.6)] bg-[hsl(28_30%_16%)] px-2.5 text-sm text-[hsl(var(--brass))]">
+                className="tactile inline-flex h-8 items-center gap-1.5 rounded-md border border-[hsl(var(--brass)/0.6)] pointer-coarse:h-11 pointer-coarse:px-3 bg-[hsl(28_30%_16%)] px-2.5 text-sm text-[hsl(var(--brass))]">
                 <BookPlus className="h-4 w-4" /><span className="hidden md:inline">New book</span>
               </button>
             </>
@@ -219,10 +222,10 @@ export function LibraryView() {
 
 function Segmented({ value, onChange, options, title }: { value: string; onChange: (v: string) => void; options: { v: string; label: string; icon: React.ReactNode }[]; title: string }) {
   return (
-    <div role="radiogroup" aria-label={title} title={title} className="flex h-8 overflow-hidden rounded-md border border-[hsl(var(--brass)/0.45)] bg-[hsl(26_30%_9%)] p-0.5">
+    <div role="radiogroup" aria-label={title} title={title} className="flex h-8 overflow-hidden rounded-md pointer-coarse:h-11 border border-[hsl(var(--brass)/0.45)] bg-[hsl(26_30%_9%)] p-0.5">
       {options.map((o) => (
         <button key={o.v} type="button" role="radio" aria-checked={value === o.v} onClick={() => onChange(o.v)}
-          className={cn('inline-flex items-center gap-1 rounded-[4px] px-2 text-xs transition-colors', value === o.v ? 'bg-[hsl(var(--brass))] text-[hsl(30_30%_10%)]' : 'text-[hsl(var(--brass)/0.8)] hover:text-[hsl(var(--brass))]')}>
+          className={cn('inline-flex items-center justify-center gap-1 rounded-[4px] px-2 text-xs transition-colors pointer-coarse:min-w-10', value === o.v ? 'bg-[hsl(var(--brass))] text-[hsl(30_30%_10%)]' : 'text-[hsl(var(--brass)/0.8)] hover:text-[hsl(var(--brass))]')}>
           {o.icon}<span className="hidden sm:inline">{o.label}</span>
         </button>
       ))}
@@ -232,8 +235,10 @@ function Segmented({ value, onChange, options, title }: { value: string; onChang
 
 /** The desk under the bookcase: drop a book on the blotter to read it; recently read books lie on the side. */
 function ReadingDesk({ deskRef, over, recent, onOpen }: { deskRef: React.RefObject<HTMLDivElement | null>; over: boolean; recent: LibraryNote[]; onOpen: (n: LibraryNote, r: DOMRect) => void }) {
+  const coarse = useCoarse();
   return (
-    <div ref={deskRef} className={cn('lib-desk relative z-10 flex h-[104px] shrink-0 items-center gap-6 px-6', over && 'is-target')}>
+    <div ref={deskRef} className={cn('lib-desk relative z-10 flex shrink-0 items-center gap-6 px-3 sm:px-6', over && 'is-target')}
+      style={{ height: `calc(${coarse ? 84 : 104}px + var(--paper-bottom))`, paddingBottom: 'var(--paper-bottom)' }}>
       <div className="relative hidden h-[76px] w-[240px] shrink-0 md:block" aria-label="Recently read">
         {recent.slice(0, 5).map((n, i) => {
           const look = bookLook(n);
@@ -254,8 +259,8 @@ function ReadingDesk({ deskRef, over, recent, onOpen }: { deskRef: React.RefObje
         }).reverse()}
         {recent.length === 0 && <div className="absolute bottom-2 font-display text-xs italic text-[hsl(36_40%_70%/0.5)]">Books you read pile up here.</div>}
       </div>
-      <div className={cn('lib-desk-blotter mx-auto flex h-[70px] w-full max-w-lg items-center justify-center rounded-md font-display text-sm tracking-wide transition-colors', over ? 'text-[hsl(var(--brass))]' : 'text-[hsl(40_30%_80%/0.55)]')}>
-        {over ? 'Let go to open it' : 'Drag a book here, or click one, to read'}
+      <div className={cn('lib-desk-blotter mx-auto flex w-full max-w-lg items-center justify-center rounded-md px-3 text-center font-display text-sm tracking-wide transition-colors', coarse ? 'h-[62px]' : 'h-[70px]', over ? 'text-[hsl(var(--brass))]' : 'text-[hsl(40_30%_80%/0.55)]')}>
+        {over ? 'Let go to open it' : coarse ? 'Tap a book to read · hold one to lift it here' : 'Drag a book here, or click one, to read'}
       </div>
       <div className="hidden w-[240px] shrink-0 text-right text-[11px] leading-5 text-[hsl(38_30%_80%/0.6)] lg:block">
         <kbd className="font-mono">/</kbd> search · <kbd className="font-mono">⏎</kbd> open top hit<br />
@@ -285,22 +290,28 @@ function BlankBook({ onCancel, onCreated }: { onCancel: () => void; onCreated: (
     }
   };
   return (
-    <div className="absolute inset-0 z-40 grid place-items-center">
+    <div className="absolute inset-0 z-40 grid place-items-center overflow-y-auto pointer-coarse:place-items-start pointer-coarse:justify-center pointer-coarse:pt-4">
       <motion.div className="lib-reader-bg absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: 1 }} onClick={onCancel} />
       <motion.div ref={bookRef} initial={{ y: 80, rotate: -6, opacity: 0, scale: 0.8 }} animate={{ y: 0, rotate: 0, opacity: 1, scale: 1 }} transition={{ type: 'spring', stiffness: 220, damping: 22 }}
-        className="relative" style={{ width: 340, height: 470 }}>
+        className="relative" style={{ width: 'min(340px, calc(100vw - 32px))', aspectRatio: '340 / 470' }}>
         <div className="absolute inset-0"><CoverFace note={{ title: title || ' ', kind, tags: [] }} look={look} big /></div>
         <div className="absolute bottom-[4%] left-[20%] right-[8%] rounded bg-[hsl(var(--paper)/0.95)] p-3 shadow-lg">
           <input autoFocus aria-label="Book title" placeholder="Title this book…" value={title} onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') onCancel(); }}
-            className="w-full border-b border-[hsl(var(--paper-ink)/0.3)] bg-transparent pb-1 font-display text-lg text-[hsl(var(--paper-ink))] outline-none placeholder:text-[hsl(var(--paper-ink)/0.4)]" />
+            enterKeyHint="done"
+            className="lib-t16 w-full border-b border-[hsl(var(--paper-ink)/0.3)] bg-transparent pb-1 font-display text-lg text-[hsl(var(--paper-ink))] outline-none placeholder:text-[hsl(var(--paper-ink)/0.4)]" />
           <div className="mt-2 flex flex-wrap gap-1">
             {NOTE_KINDS.map((k) => (
               <button key={k} type="button" onClick={() => setKind(k)}
-                className={cn('rounded px-1.5 py-0.5 text-[11px]', kind === k ? 'bg-[hsl(352_44%_34%)] text-[hsl(40_50%_92%)]' : 'text-[hsl(var(--paper-ink)/0.7)] hover:bg-[hsl(var(--paper-ink)/0.08)]')}>{k}</button>
+                className={cn('rounded px-1.5 py-0.5 text-[11px] pointer-coarse:px-2.5 pointer-coarse:py-2 pointer-coarse:text-[13px]', kind === k ? 'bg-[hsl(352_44%_34%)] text-[hsl(40_50%_92%)]' : 'text-[hsl(var(--paper-ink)/0.7)] hover:bg-[hsl(var(--paper-ink)/0.08)]')}>{k}</button>
             ))}
           </div>
-          <div className="mt-2 text-[11px] text-[hsl(var(--paper-ink)/0.55)]">{busy ? 'Binding…' : '⏎ bind it and start writing · Esc put it back'}</div>
+          <div className="mt-2 flex items-center gap-2 text-[11px] text-[hsl(var(--paper-ink)/0.55)]">
+            <span className="flex-1 pointer-coarse:hidden">{busy ? 'Binding…' : '⏎ bind it and start writing · Esc put it back'}</span>
+            <button type="button" onClick={onCancel} className="hidden rounded px-3 py-2 text-[13px] pointer-coarse:inline-block">Put back</button>
+            <button type="button" onClick={submit} disabled={!title.trim() || busy}
+              className="hidden flex-1 rounded bg-[hsl(352_44%_34%)] px-3 py-2 text-[13px] text-[hsl(40_50%_92%)] disabled:opacity-40 pointer-coarse:inline-block">{busy ? 'Binding…' : 'Bind it'}</button>
+          </div>
         </div>
       </motion.div>
     </div>

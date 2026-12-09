@@ -1,10 +1,9 @@
 // Render the reviewed photo at full resolution with its marks, numbered badges and a legend strip.
 // The legend lists every numbered comment in plain words, so an agent reading only the PNG gets the verdict.
-import { COLORS, ON_COLOR, legendLine, normalizeShapes, type Shape } from '@/lib/reviews';
+import { COLORS, ON_COLOR, canvasPixelLimit, legendLine, normalizeShapes, type Shape } from '@/lib/reviews';
 import { arrowParts, badgePos, freehandPath, strokePx, textFontPx, type Px } from './geometry';
 
 const FONT = `'Alegreya', 'DejaVu Sans', Arial, sans-serif`;
-const MAX_PIXELS = 120_000_000; // stay well under browser canvas limits
 
 export function measureText(text: string, fontPx: number) {
   const c = document.createElement('canvas').getContext('2d')!;
@@ -82,10 +81,21 @@ export function drawBadge(ctx: CanvasRenderingContext2D, s: Shape, px: Px) {
 /** Returns a PNG of the full-resolution image + marks + legend strip. */
 export async function flattenReview(image: Blob, shapesIn: Shape[], meta: { title: string; verdict: string }): Promise<Blob> {
   const shapes = normalizeShapes(shapesIn);
-  const bmp = await createImageBitmap(image);
-  let W = bmp.width, H = bmp.height;
-  let scale = 1;
-  if (W * H > MAX_PIXELS) { scale = Math.sqrt(MAX_PIXELS / (W * H)); W = Math.round(W * scale); H = Math.round(H * scale); }
+  // Full resolution, unless the canvas (image + legend strip) would pass the browser's limit: iPhone/iPad Safari
+  // caps canvases at ~16.7M pixels, desktop browsers far higher. Annotations are normalised 0..1, so they still
+  // land in the right place; the legend says when the export was downscaled.
+  const MAX = canvasPixelLimit();
+  const probeBmp = await createImageBitmap(image);
+  const W0 = probeBmp.width, H0 = probeBmp.height;
+  let W = W0, H = H0;
+  let bmp = probeBmp;
+  const budget = MAX * 0.8; // leave room for the legend strip
+  if (W * H > budget) {
+    const k = Math.sqrt(budget / (W * H)); W = Math.floor(W * k); H = Math.floor(H * k);
+    // Decode straight at the target size where supported (less memory on iPad); drawImage scales either way.
+    try { const small = await createImageBitmap(image, { resizeWidth: W, resizeHeight: H, resizeQuality: 'high' }); probeBmp.close(); bmp = small; } catch { /* keep full bitmap */ }
+  }
+  const downscaled = W !== W0;
   const px = { W, H };
 
   // Legend layout (measure first, then size the canvas).
@@ -99,11 +109,12 @@ export async function flattenReview(image: Blob, shapesIn: Shape[], meta: { titl
   if (meta.verdict.trim()) rows.push({ lines: wrap(probe, `Note: ${meta.verdict.trim()}`, W - pad * 2) });
   for (const s of shapes) rows.push({ s, lines: wrap(probe, legendLine(s).replace(/^\d+\.\s/, ''), textW) });
   if (!shapes.length && !meta.verdict.trim()) rows.push({ lines: ['No marks: approved.'] });
+  if (downscaled) rows.push({ lines: wrap(probe, `(Exported at ${W}×${H}; the original is ${W0}×${H0}. Mark positions are relative, so they match the original.)`, W - pad * 2) });
   const lineH = fs * 1.3;
   const legendH = pad * 2 + rows.reduce((h, r) => h + r.lines.length * lineH + fs * 0.35, 0);
 
   const canvas = document.createElement('canvas');
-  canvas.width = W; canvas.height = Math.ceil(H + legendH);
+  canvas.width = W; canvas.height = Math.min(Math.ceil(H + legendH), Math.floor(MAX / W));
   const ctx = canvas.getContext('2d')!;
   ctx.drawImage(bmp, 0, 0, W, H);
   bmp.close();
@@ -128,5 +139,7 @@ export async function flattenReview(image: Blob, shapesIn: Shape[], meta: { titl
     for (const line of r.lines) { ctx.fillText(line, x, y + (lineH - fs) / 2); y += lineH; }
     y += fs * 0.35;
   }
-  return await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG encode failed'))), 'image/png'));
+  const out = await new Promise<Blob>((res, rej) => canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG encode failed (image too large for this device?)'))), 'image/png'));
+  canvas.width = canvas.height = 0; // release the backing store right away (iOS memory)
+  return out;
 }

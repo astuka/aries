@@ -1,15 +1,16 @@
 // Reviews view: a drafting table. New prints wait in a stack to the east; take one, mark it up, then fling it
 // north (reviewed; no marks + no note = approved) or west (archive: nothing to say / covered elsewhere).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, ArrowUp, Loader2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, ImagePlus, Layers, Loader2 } from 'lucide-react';
 import {
-  COLOR_NAMES, STROKES, downloadImage, listReviews, normalizeShapes, saveReviewed, setReviewStatus, signedUrls,
+  COLOR_NAMES, STROKES, downloadImage, listReviews, normalizeShapes, prepareUpload, saveReviewed, setReviewStatus, signedUrls,
   subscribeReviews, uploadReview, type ColorName, type Review, type Shape,
 } from '@/lib/reviews';
+import { useCoarse, useWidth } from '@/views/library/touch';
 import { PhotoStage, type Dir, type StageApi, type Tool } from './photo';
-import { FanOut, Pile, Stack } from './piles';
-import { NotesPad, Toolbox, TOOLS } from './toolbox';
+import { FanOut, Pile, PileStrip, Stack } from './piles';
+import { CommentSheet, NotesPad, Toolbox, TouchToolbar, TOOLS } from './toolbox';
 import { flattenReview } from './flatten';
 import './desk.css';
 
@@ -48,6 +49,34 @@ export function ReviewsView() {
   const fileInput = useRef<HTMLInputElement>(null);
   const commentBefore = useRef<Shape[] | null>(null);
   const activeRef = useRef(active); activeRef.current = active;
+
+  // ---------- layout: desktop drawer, phone (bottom bar + sheets), iPad (side bar) ----------
+  const rootRef = useRef<HTMLDivElement>(null);
+  const insetProbe = useRef<HTMLDivElement>(null);
+  const rootW = useWidth(rootRef, 1400);
+  const coarse = useCoarse();
+  const compact = rootW < 1000;                     // phones + iPad portrait: piles become a strip above the mat
+  const toolMode: 'drawer' | 'bottom' | 'side' = !coarse ? 'drawer' : rootW < 700 ? 'bottom' : 'side';
+  const touchUI = coarse;
+  const [insetPx, setInsetPx] = useState(0);         // tab bar + home indicator (px), for the portal sheets
+  useLayoutEffect(() => { setInsetPx(insetProbe.current?.offsetHeight ?? 0); }, [rootW]);
+  const TOOLBAR_H = 112;
+  const sheetBottom = insetPx + (toolMode === 'bottom' ? TOOLBAR_H + 16 : 12);
+
+  // Finger vs Apple Pencil: until a pen shows up one finger draws; once one has, fingers pan (unless changed).
+  const [pencil, setPencil] = useState(() => localStorage.getItem('aries.review.pencil') === '1');
+  const [fingerPref, setFingerPref] = useState<string | null>(() => localStorage.getItem('aries.review.fingerDraws'));
+  const fingerDraws = fingerPref !== null ? fingerPref === '1' : !pencil;
+  const setFingerDraws = (v: boolean) => { setFingerPref(v ? '1' : '0'); try { localStorage.setItem('aries.review.fingerDraws', v ? '1' : '0'); } catch { /* ignore */ } };
+  const pencilRef = useRef(pencil);
+  const fingerPrefRef = useRef(fingerPref); fingerPrefRef.current = fingerPref;
+  const onPen = useCallback(() => {
+    if (pencilRef.current) return;
+    pencilRef.current = true; setPencil(true);
+    try { localStorage.setItem('aries.review.pencil', '1'); } catch { /* ignore */ }
+    if (fingerPrefRef.current === null) showToast('Apple Pencil found: the Pencil draws, one finger pans. Switch with the finger button in the toolbox.');
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [notesOpen, setNotesOpen] = useState(false);
 
   const shapes = hist.present;
 
@@ -199,15 +228,20 @@ export function ReviewsView() {
     if (!imgs.length) return;
     const errors: string[] = [];
     let ok = 0;
+    const notes: string[] = [];
     for (let i = 0; i < imgs.length; i++) {
       setBusy(`Adding ${i + 1}/${imgs.length}…`);
-      try { await uploadReview(imgs[i]); ok++; }
+      try {
+        const { file, note } = await prepareUpload(imgs[i]); // iPhone HEIC -> JPEG when needed
+        await uploadReview(file); ok++;
+        if (note) notes.push(note);
+      }
       catch (e) { errors.push(`${imgs[i].name || 'pasted image'}: ${(e as Error).message}`); }
     }
     setBusy(null);
     await reload();
     if (errors.length) showToast(`${ok} added. Skipped ${errors.join('; ')}`, undefined, true);
-    else showToast(`${ok} print${ok === 1 ? '' : 's'} added to the stack`);
+    else showToast(`${ok} print${ok === 1 ? '' : 's'} added to the stack${notes.length ? ` (${notes[0]})` : ''}`);
   }, [reload]);
 
   useEffect(() => {
@@ -271,29 +305,49 @@ export function ReviewsView() {
   }); // re-bound every render: reads current state directly
 
   const hasSay = shapes.length > 0 || verdict.trim().length > 0;
+  const selIndex = shapes.findIndex((s) => s.id === selectedId);
+  const insets = toolMode === 'drawer'
+    ? { top: 48, left: 56, right: notesCollapsed || compact ? 56 : 300, bottom: toolboxOpen ? 96 : 40 }
+    : toolMode === 'bottom'
+      ? { top: 60, left: 10, right: 10, bottom: TOOLBAR_H + 18 }
+      : { top: 64, left: 124, right: !compact && !notesCollapsed ? 300 : 16, bottom: 16 };
+  const browseStack = () => setFan('east');
 
   return (
     <div
+      ref={rootRef}
       data-view="reviews"
       className="review-desk relative h-full w-full select-none overflow-hidden text-amber-50"
+      style={{ paddingBottom: 'var(--paper-bottom)' }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDropActive(true); } }}
       onDragLeave={(e) => { if (!e.relatedTarget || !(e.currentTarget as Node).contains(e.relatedTarget as Node)) setDropActive(false); }}
       onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); setDropActive(false); addFiles([...e.dataTransfer.files]); } }}
     >
-      <div className="grid h-full w-full" style={{ gridTemplateColumns: '150px minmax(0,1fr) 200px', gridTemplateRows: '112px minmax(0,1fr)' }}>
-        <div className="flex flex-col justify-center pl-5">
-          <div className="font-display text-lg leading-tight tracking-widest view-accent">REVIEW<br />DESK</div>
-          <div className="mt-1 text-[10px] leading-snug text-amber-100/40">↑ reviewed · ← archive<br />→ take next · X tools</div>
-        </div>
-        <div className="flex items-end justify-center pb-2">
-          <Pile kind="north" items={north} urls={urls} onOpen={() => setFan('north')} flash={flash.north} />
-        </div>
-        <div />
-        <div className="flex items-center justify-center">
-          <Pile kind="west" items={west} urls={urls} onOpen={() => setFan('west')} flash={flash.west} />
-        </div>
+      <div ref={insetProbe} aria-hidden className="pointer-events-none invisible absolute left-0 top-0 w-px" style={{ height: 'var(--paper-bottom)' }} />
+      <div className="grid h-full w-full" style={compact
+        ? { gridTemplateColumns: 'minmax(0,1fr)', gridTemplateRows: 'auto minmax(0,1fr)' }
+        : { gridTemplateColumns: '150px minmax(0,1fr) 200px', gridTemplateRows: '112px minmax(0,1fr)' }}>
+        {compact ? (
+          <PileStrip north={north} west={west} inbox={inbox} urls={urls} big={rootW >= 600} busy={busy}
+            onBrowse={(k) => setFan(k)} onGrab={grabNext} onPick={() => fileInput.current?.click()} />
+        ) : (
+          <>
+            <div className="flex flex-col justify-center pl-5">
+              <div className="font-display text-lg leading-tight tracking-widest view-accent">REVIEW<br />DESK</div>
+              <div className="mt-1 text-[10px] leading-snug text-amber-100/40 pointer-coarse:hidden">↑ reviewed · ← archive<br />→ take next · X tools</div>
+              <div className="mt-1 hidden text-[10px] leading-snug text-amber-100/40 pointer-coarse:block">fling the border:<br />↑ reviewed · ← archive</div>
+            </div>
+            <div className="flex items-end justify-center pb-2">
+              <Pile kind="north" items={north} urls={urls} onOpen={() => setFan('north')} flash={flash.north} />
+            </div>
+            <div />
+            <div className="flex items-center justify-center">
+              <Pile kind="west" items={west} urls={urls} onOpen={() => setFan('west')} flash={flash.west} />
+            </div>
+          </>
+        )}
 
-        <div className={`review-mat relative mb-3 ${flying ? 'z-30 overflow-visible' : 'overflow-hidden'}`}>
+        <div className={`review-mat relative ${compact ? 'm-2' : 'mb-3'} ${flying ? 'z-30 overflow-visible' : 'overflow-hidden'}`}>
           {active ? (
             <>
               <PhotoStage
@@ -302,30 +356,73 @@ export function ReviewsView() {
                 shapes={shapes} live={live} commit={commit}
                 tool={tool} color={color} stroke={stroke}
                 selectedId={selectedId} setSelectedId={setSelectedId}
-                onCreated={(id) => setFocusId(id)}
+                onCreated={(id) => { if (!touchUI && !compact) setFocusId(id); }}
                 onFling={throwAway}
                 onZoom={setZoom}
                 enterFrom={active.enterFrom}
                 apiRef={stageApi}
                 flying={flying}
-                insets={{ top: 48, left: 56, right: notesCollapsed ? 56 : 300, bottom: toolboxOpen ? 96 : 40 }}
+                insets={insets}
+                fingerDraws={fingerDraws}
+                onPen={onPen}
+                touchUI={touchUI}
               />
               <NotesPad
+                sheetBottom={compact ? sheetBottom : undefined}
+                opener={!touchUI}
+                top={touchUI ? 64 : 12}
                 shapes={shapes} verdict={verdict} setVerdict={setVerdict}
                 selectedId={selectedId} setSelectedId={setSelectedId} focusId={focusId}
                 onComment={(id, text) => live(shapes.map((s) => (s.id === id ? { ...s, comment: text } : s)))}
                 onCommentFocus={() => { commentBefore.current = shapes; }}
                 onCommentBlur={() => { if (commentBefore.current && commentBefore.current !== shapes) commit(shapes, commentBefore.current); commentBefore.current = null; setFocusId(null); }}
                 onDelete={(id) => deleteShape(id)}
-                collapsed={notesCollapsed} setCollapsed={setNotesCollapsed}
+                collapsed={compact ? !notesOpen : notesCollapsed} setCollapsed={compact ? (v) => setNotesOpen(!v) : setNotesCollapsed}
               />
-              <Toolbox
-                open={toolboxOpen} setOpen={setToolboxOpen}
-                tool={tool} setTool={setTool} color={color} setColor={pickColor} stroke={stroke} setStroke={pickStroke}
-                canUndo={hist.past.length > 0} canRedo={hist.future.length > 0} undo={undo} redo={redo}
-                canDelete={!!selectedId} onDelete={() => deleteShape(selectedId)}
-                zoom={zoom} zoomIn={() => stageApi.current?.zoomBy(1.25)} zoomOut={() => stageApi.current?.zoomBy(0.8)} fit={() => stageApi.current?.fit()}
-              />
+              {toolMode === 'drawer' ? (
+                <Toolbox
+                  open={toolboxOpen} setOpen={setToolboxOpen}
+                  tool={tool} setTool={setTool} color={color} setColor={pickColor} stroke={stroke} setStroke={pickStroke}
+                  canUndo={hist.past.length > 0} canRedo={hist.future.length > 0} undo={undo} redo={redo}
+                  canDelete={!!selectedId} onDelete={() => deleteShape(selectedId)}
+                  zoom={zoom} zoomIn={() => stageApi.current?.zoomBy(1.25)} zoomOut={() => stageApi.current?.zoomBy(0.8)} fit={() => stageApi.current?.fit()}
+                />
+              ) : (
+                <div className={toolMode === 'bottom'
+                  ? 'pointer-events-none absolute inset-x-2 bottom-2 z-20 flex justify-center'
+                  : 'pointer-events-none absolute bottom-2 left-2 top-[60px] z-20 flex items-center'}>
+                  <TouchToolbar orientation={toolMode}
+                    open={toolboxOpen} setOpen={setToolboxOpen}
+                    tool={tool} setTool={setTool} color={color} setColor={pickColor} stroke={stroke} setStroke={pickStroke}
+                    canUndo={hist.past.length > 0} canRedo={hist.future.length > 0} undo={undo} redo={redo}
+                    canDelete={!!selectedId} onDelete={() => deleteShape(selectedId)}
+                    zoom={zoom} zoomIn={() => stageApi.current?.zoomBy(1.25)} zoomOut={() => stageApi.current?.zoomBy(0.8)} fit={() => stageApi.current?.fit()}
+                    fingerDraws={fingerDraws} setFingerDraws={setFingerDraws} pencil={pencil}
+                    notesCount={shapes.length} onNotes={compact ? () => { setSelectedId(null); setNotesOpen((v) => !v); } : undefined}
+                  />
+                </div>
+              )}
+              {touchUI && selIndex >= 0 && !notesOpen && !flying && (
+                <CommentSheet key={selectedId} shape={shapes[selIndex]} index={selIndex} bottom={sheetBottom}
+                  onComment={(text) => live(shapes.map((s) => (s.id === selectedId ? { ...s, comment: text } : s)))}
+                  onFocus={() => { commentBefore.current = shapes; }}
+                  onBlur={() => { if (commentBefore.current && commentBefore.current !== shapes) commit(shapes, commentBefore.current); commentBefore.current = null; }}
+                  onDelete={() => deleteShape(selectedId)} onClose={() => setSelectedId(null)} />
+              )}
+              {touchUI ? (
+                <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-start justify-between gap-2">
+                  <button onClick={() => throwAway('west')} data-testid="throw-west"
+                    className="tactile pointer-events-auto flex h-11 items-center gap-1.5 rounded-full bg-black/55 px-3.5 text-sm text-amber-100/90 shadow-lg"
+                    title="Archive: nothing to say / covered elsewhere"><ArrowLeft className="h-4 w-4" />Archive</button>
+                  <button onClick={() => throwAway('north')} data-testid="throw-north"
+                    className="tactile pointer-events-auto flex h-11 items-center gap-1.5 rounded-full bg-[hsl(var(--view-accent))] px-4 text-[15px] font-semibold text-stone-950 shadow-lg">
+                    <ArrowUp className="h-4 w-4" />{hasSay ? 'Reviewed' : 'Approve'}
+                  </button>
+                  <button onClick={() => throwAway('east')} aria-label="Back to the stack" data-testid="throw-east"
+                    className="tactile pointer-events-auto flex h-11 items-center gap-1.5 rounded-full bg-black/55 px-3.5 text-sm text-amber-100/90 shadow-lg"
+                    title="Put it back on the stack">{rootW >= 480 && 'Stack'}<ArrowRight className="h-4 w-4" /></button>
+                </div>
+              ) : <>
               <button onClick={() => throwAway('north')} data-testid="throw-north"
                 className="tactile absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-[hsl(var(--view-accent))] px-3 py-1 text-sm font-semibold text-stone-950 shadow-lg"
                 title={hasSay ? 'Reviewed: send north with your marks (↑)' : 'Approve: send north with no marks (↑)'}>
@@ -341,6 +438,7 @@ export function ReviewsView() {
                 title="Put it back on the stack (→)" aria-label="Back to the stack">
                 <ArrowRight className="h-4 w-4" />
               </button>
+              </>}
             </>
           ) : (
             <div className="absolute inset-0 grid place-items-center">
@@ -348,14 +446,22 @@ export function ReviewsView() {
                 {!loaded || loadingId ? (
                   <Loader2 className="mx-auto h-8 w-8 animate-spin text-amber-100/50" />
                 ) : inbox.length ? (
-                  <button onClick={grabNext} className="tactile rounded-xl border border-dashed border-amber-100/25 px-8 py-6 text-amber-100/70">
-                    <div className="font-display text-2xl tracking-widest">The table is clear</div>
-                    <div className="mt-1 text-sm">Take the next print from the stack <span className="review-key">→</span></div>
-                  </button>
+                  <div className="flex flex-col items-center gap-3 px-4">
+                    <button onClick={grabNext} className="tactile rounded-xl border border-dashed border-amber-100/25 px-8 py-6 text-amber-100/70">
+                      <div className="font-display text-2xl tracking-widest">The table is clear</div>
+                      <div className="mt-1 text-sm">{touchUI ? 'Tap to take the next print from the stack' : <>Take the next print from the stack <span className="review-key">→</span></>}</div>
+                    </button>
+                    {compact && (
+                      <button onClick={browseStack} className="tactile flex h-11 items-center gap-1.5 rounded-full bg-black/35 px-4 text-sm text-amber-100/80"><Layers className="h-4 w-4" />Browse the stack ({inbox.length})</button>
+                    )}
+                  </div>
                 ) : (
-                  <div className="rounded-xl border border-dashed border-amber-100/20 px-8 py-6 text-amber-100/60">
+                  <div className="mx-4 rounded-xl border border-dashed border-amber-100/20 px-8 py-6 text-amber-100/60">
                     <div className="font-display text-2xl tracking-widest">All caught up</div>
-                    <div className="mt-1 text-sm">Drop or paste images here, or let the agents send some.</div>
+                    <div className="mt-1 text-sm">{touchUI ? 'Add photos from your library or camera, or let the agents send some.' : 'Drop or paste images here, or let the agents send some.'}</div>
+                    {touchUI && (
+                      <button onClick={() => fileInput.current?.click()} className="tactile mx-auto mt-3 flex h-11 items-center gap-1.5 rounded-full bg-[hsl(var(--view-accent))] px-4 text-sm font-semibold text-stone-950"><ImagePlus className="h-4 w-4" />Add photos</button>
+                    )}
                   </div>
                 )}
               </div>
@@ -364,12 +470,13 @@ export function ReviewsView() {
           {active && loadingId && <div className="absolute inset-0 z-30 grid place-items-center bg-black/20"><Loader2 className="h-8 w-8 animate-spin text-amber-100/70" /></div>}
         </div>
 
-        <div>
+        {!compact && <div>
           <Stack items={inbox} urls={urls} onGrab={(r) => grab(r, 'east')} onBrowse={() => setFan('east')} onPick={() => fileInput.current?.click()} dropActive={dropActive} busy={busy} />
-        </div>
+        </div>}
       </div>
 
-      <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp" multiple className="hidden" data-testid="file-input"
+      {/* image/*: on iPhone/iPad this offers Photo Library, Take Photo and Files. HEIC that slips through is converted. */}
+      <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" data-testid="file-input"
         onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; addFiles(f); }} />
 
       <AnimatePresence>
@@ -389,11 +496,12 @@ export function ReviewsView() {
       <AnimatePresence>
         {toast && (
           <motion.div key={toast.id} initial={{ y: 30, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 30, opacity: 0 }}
-            className={`paper absolute bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-md px-4 py-2 text-sm ${toast.error ? 'ring-2 ring-red-700' : ''}`}
+            className={`paper absolute left-1/2 z-50 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 items-center gap-3 rounded-md px-4 py-2 text-sm ${toast.error ? 'ring-2 ring-red-700' : ''}`}
+            style={{ bottom: `calc(${toolMode === 'bottom' && active ? TOOLBAR_H + 24 : 20}px + var(--paper-bottom))` }}
             role="status" data-testid="toast">
             <span className="max-w-[560px]">{toast.msg}</span>
             {toast.undo && (
-              <button onClick={() => { toast.undo!(); setToast(null); }} className="font-semibold underline decoration-dotted">Undo</button>
+              <button onClick={() => { toast.undo!(); setToast(null); }} className="font-semibold underline decoration-dotted pointer-coarse:-my-2 pointer-coarse:px-2 pointer-coarse:py-3">Undo</button>
             )}
           </motion.div>
         )}

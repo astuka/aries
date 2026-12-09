@@ -1,6 +1,9 @@
 /* Library: a wooden bookcase, cloth-bound books, a reading desk and paper pages. All CSS art, no images. */
 
 .lib-root {
+  /* Room the app shell's phone tab bar (if any) plus the home indicator take at the bottom. */
+  --paper-bottom: calc(var(--app-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior: none;
   --wood-h: 26;
   --wood-dark: hsl(24 38% 11%);
   --wood-mid: hsl(26 42% 22%);
@@ -53,11 +56,16 @@
   transition: transform 220ms cubic-bezier(.2,.8,.2,1), filter 220ms ease, opacity 220ms ease;
   cursor: grab;
   border-radius: 2px 2px 1px 1px;
-  touch-action: none;
+  /* Vertical finger moves scroll the bookcase; sideways drags and long-presses lift the book (bookcase.tsx). */
+  touch-action: pan-y;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
   outline: none;
 }
-.lib-book:hover { transform: translateY(-7px); }
+@media (hover: hover) { .lib-book:hover { transform: translateY(-7px); } }
+.lib-book.is-pressing { transform: translateY(-5px) scale(1.03); transition-duration: 320ms; filter: brightness(1.12); }
 .lib-book:focus-visible { box-shadow: 0 0 0 2px hsl(var(--brass)); }
 .lib-book.is-hit { transform: translateY(-12px); filter: drop-shadow(0 0 7px hsl(var(--brass) / 0.9)); }
 .lib-book.is-dim { opacity: 0.35; filter: saturate(0.4) brightness(0.7); }
@@ -133,6 +141,12 @@
   content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0.25; mix-blend-mode: multiply;
   background: radial-gradient(circle at 20% 30%, hsl(36 30% 70% / 0.25), transparent 40%), radial-gradient(circle at 80% 75%, hsl(30 30% 70% / 0.2), transparent 45%);
 }
+.lib-sheet-paper {
+  position: relative;
+  background: linear-gradient(90deg, hsl(40 36% 86%) 0%, hsl(42 42% 90%) 4%, hsl(42 42% 90%) 96%, hsl(40 36% 86%) 100%);
+  color: hsl(var(--paper-ink));
+  box-shadow: 0 20px 40px -18px hsl(0 0% 0% / 0.9);
+}
 .lib-leaf { position: absolute; top: 0; height: 100%; transform-style: preserve-3d; transform-origin: 0% 50%; will-change: transform; }
 .lib-leaf-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; overflow: hidden; }
 .lib-leaf-face.is-back { transform: rotateY(180deg); }
@@ -148,6 +162,11 @@
 .lib-corner.is-left { left: 0; }
 .lib-corner.is-left::before { left: 0; background: linear-gradient(225deg, hsl(40 34% 82%) 0%, hsl(42 40% 92%) 48%, hsl(20 20% 10% / 0.0) 50%); box-shadow: 3px -3px 8px hsl(0 0% 0% / 0.25); }
 .lib-corner:hover::before { width: 34px; height: 34px; }
+@media (hover: none) { .lib-corner::before { width: 22px; height: 22px; } }
+/* Finger page turns: vertical pans stay with the page (long pages scroll), horizontal swipes turn it. */
+.lib-pages { touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+/* iOS Safari zooms the page into any focused field under 16px: keep fields at 16px on touch screens. */
+@media (pointer: coarse) { .lib-t16 { font-size: 16px !important; } }
 .lib-ribbon {
   position: absolute; top: -6px; width: 14px; z-index: 6; pointer-events: none;
   background: linear-gradient(90deg, hsl(352 50% 26%), hsl(352 52% 40%) 45%, hsl(352 50% 30%));
@@ -192,5 +211,5 @@
 .book-prose input[type='checkbox'] { margin-right: 0.4em; accent-color: hsl(352 46% 40%); }
 
 @media (prefers-reduced-motion: reduce) {
-  .lib-book, .lib-book:hover, .lib-book.is-hit { transition: none; transform: none; }
+  .lib-book, .lib-book:hover, .lib-book.is-hit, .lib-book.is-pressing { transition: none; transform: none; }
 }

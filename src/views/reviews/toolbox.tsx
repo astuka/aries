@@ -1,7 +1,9 @@
 // The toolbox drawer that slides out of the table edge, and the numbered notes pad.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
-import { ArrowUpRight, ChevronDown, ChevronUp, Circle, Hand, Maximize, Minus, MousePointer2, PenLine, Plus, Redo2, Square, Trash2, Type, Undo2 } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, ChevronUp, Circle, Hand, Maximize, Minus, MousePointer2, NotebookPen, PenLine, Plus, Pointer, PointerOff, Redo2, Square, Trash2, Type, Undo2, X } from 'lucide-react';
+import { useVisualViewport } from '@/views/library/touch';
 import { COLORS, COLOR_NAMES, STROKES, legendLine, type ColorName, type Shape } from '@/lib/reviews';
 import type { Tool } from './photo';
 
@@ -81,32 +83,59 @@ export function Toolbox(p: Props) {
 }
 
 /** Notepad: the overall note plus one numbered line per mark (numbers match the badges). */
-export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedId, focusId, onComment, onCommentFocus, onCommentBlur, onDelete, collapsed, setCollapsed }: {
+export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedId, focusId, onComment, onCommentFocus, onCommentBlur, onDelete, collapsed, setCollapsed, sheetBottom, top = 12, opener = true }: {
   shapes: Shape[]; verdict: string; setVerdict: (v: string) => void;
   selectedId: string | null; setSelectedId: (id: string | null) => void; focusId: string | null;
   onComment: (id: string, text: string) => void; onCommentFocus: () => void; onCommentBlur: () => void; onDelete: (id: string) => void;
   collapsed: boolean; setCollapsed: (v: boolean) => void;
+  /** Phones / iPad portrait: show the pad as a bottom sheet (this far above the bottom) instead of on the mat. */
+  sheetBottom?: number;
+  top?: number;
+  /** Show the small "Notes · N" opener on the mat while collapsed (touch layouts have a toolbar button instead). */
+  opener?: boolean;
 }) {
   const refs = useRef<Record<string, HTMLTextAreaElement | null>>({});
   useEffect(() => { if (focusId) setTimeout(() => refs.current[focusId]?.focus(), 30); }, [focusId]);
   const empty = !shapes.length && !verdict.trim();
+  if (sheetBottom !== undefined && !(collapsed && opener)) {
+    if (collapsed) return null;
+    return (
+      <Sheet label="Notes" bottom={sheetBottom} wide maxFrac={0.62}>
+        <div className="flex shrink-0 items-center justify-between border-b border-[hsl(var(--paper-edge))] px-3 py-1">
+          <span className="font-display text-base">Notes · {shapes.length}</span>
+          <button onClick={() => setCollapsed(true)} className="grid h-11 w-11 place-items-center rounded-full opacity-70" aria-label="Close notes"><ChevronDown className="h-5 w-5" /></button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2" data-testid="notes">
+          {padBody()}
+        </div>
+      </Sheet>
+    );
+  }
   if (collapsed) {
     return (
-      <button onClick={() => setCollapsed(false)} className="review-notepad tactile absolute right-3 top-3 z-20 rounded-md px-3 py-2 text-sm font-display" title="Show notes">
+      <button onClick={() => setCollapsed(false)} className="review-notepad tactile absolute right-3 z-20 rounded-md px-3 py-2 text-sm font-display pointer-coarse:min-h-11" style={{ top }} title="Show notes">
         Notes · {shapes.length}
       </button>
     );
   }
   return (
-    <div className="review-notepad absolute right-3 top-3 z-20 flex max-h-[calc(100%-110px)] w-[280px] flex-col rounded-md" style={{ rotate: '0.6deg' }} onPointerDown={(e) => e.stopPropagation()} data-testid="notes">
+    <div className="review-notepad absolute right-3 z-20 flex max-h-[calc(100%-110px)] w-[280px] flex-col rounded-md" style={{ rotate: '0.6deg', top }} onPointerDown={(e) => e.stopPropagation()} data-testid="notes">
       <div className="flex items-center justify-between border-b border-[hsl(var(--paper-edge))] px-3 py-2">
         <span className="font-display text-base">Notes</span>
-        <button onClick={() => setCollapsed(true)} className="text-xs opacity-60 hover:opacity-100">hide</button>
+        <button onClick={() => setCollapsed(true)} className="text-xs opacity-60 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:px-3 pointer-coarse:py-3">hide</button>
       </div>
-      <div className="overflow-y-auto px-3 py-2">
+      <div className="overflow-y-auto overscroll-contain px-3 py-2">
+        {padBody()}
+      </div>
+    </div>
+  );
+
+  function padBody() {
+    return (
+      <>
         <label className="text-[11px] uppercase tracking-wider opacity-60">Overall note (optional)</label>
         <textarea value={verdict} onChange={(e) => setVerdict(e.target.value)} rows={2} placeholder="e.g. Good, but fix the marked bits"
-          className="mb-2 mt-0.5 w-full resize-y rounded border border-[hsl(var(--paper-edge))] bg-white/50 px-2 py-1 text-sm outline-none focus:border-[hsl(var(--view-accent))]" data-testid="verdict" />
+          className="mb-2 mt-0.5 w-full resize-y rounded border border-[hsl(var(--paper-edge))] bg-white/50 px-2 py-1 text-sm outline-none focus:border-[hsl(var(--view-accent))] pointer-coarse:text-[16px]" data-testid="verdict" />
         {shapes.map((s, i) => (
           <div key={s.id} onClick={() => setSelectedId(s.id)}
             className={`mb-1.5 flex gap-2 rounded px-1 py-1 ${selectedId === s.id ? 'bg-[hsl(var(--view-accent)/0.18)] ring-1 ring-[hsl(var(--view-accent))]' : ''}`}>
@@ -115,7 +144,7 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between text-[11px] opacity-60">
                 <span className="truncate">{legendLine({ ...s, n: i + 1, comment: '' }).replace(/^\d+\.\s/, '').replace(/:\s*$/, '')}</span>
-                <button onClick={(e) => { e.stopPropagation(); onDelete(s.id); }} className="ml-1 shrink-0 opacity-50 hover:opacity-100" aria-label="Delete mark"><Trash2 className="h-3 w-3" /></button>
+                <button onClick={(e) => { e.stopPropagation(); onDelete(s.id); }} className="ml-1 shrink-0 opacity-50 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Delete mark"><Trash2 className="h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4" /></button>
               </div>
               <textarea
                 ref={(el) => { refs.current[s.id] = el; }}
@@ -124,14 +153,186 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
                 onFocus={onCommentFocus} onBlur={onCommentBlur}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }}
                 rows={1} placeholder={s.type === 'text' ? 'Extra comment (optional)' : 'What about it?'}
-                className="w-full resize-none bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50"
+                className="w-full resize-none bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50 pointer-coarse:text-[16px]"
                 data-testid={`comment-${i + 1}`}
               />
             </div>
           </div>
         ))}
         {empty && <p className="py-2 text-sm italic opacity-60">No marks yet. Throw it north as-is and it counts as approved.</p>}
+      </>
+    );
+  }
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Touch (iPhone / iPad): a compact floating toolbar and bottom sheets.
+
+type TouchProps = Props & {
+  orientation: 'bottom' | 'side';
+  fingerDraws: boolean; setFingerDraws: (v: boolean) => void; pencil: boolean;
+  notesCount?: number; onNotes?: () => void;
+};
+
+const tbtn = (active: boolean) => `tactile grid h-11 w-11 shrink-0 place-items-center rounded-lg ${active ? 'bg-[hsl(var(--view-accent))] text-stone-950 shadow-inner' : 'bg-black/30 text-amber-50/90 active:bg-black/50'}`;
+
+function Swatches({ color, setColor, cols }: { color: ColorName; setColor: (c: ColorName) => void; cols: number }) {
+  return (
+    <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${cols}, 44px)` }}>
+      {COLOR_NAMES.map((c) => (
+        <button key={c} onClick={() => setColor(c)} aria-label={c} aria-pressed={color === c} data-color={c}
+          className="tactile grid h-11 w-11 place-items-center rounded-full">
+          <span className={`block h-8 w-8 rounded-full border-2 ${color === c ? 'border-amber-50 ring-2 ring-[hsl(var(--view-accent))]' : 'border-black/50'}`} style={{ background: COLORS[c] }} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Strokes({ stroke, setStroke, color }: { stroke: number; setStroke: (s: number) => void; color: ColorName }) {
+  return (
+    <>
+      {STROKES.map((w) => (
+        <button key={w} className={tbtn(stroke === w)} onClick={() => setStroke(w)} aria-label={`stroke ${w}`} aria-pressed={stroke === w}>
+          <span className="rounded-full" style={{ width: 22, height: 2 + w * 2, background: COLORS[color] }} />
+        </button>
+      ))}
+    </>
+  );
+}
+
+export function TouchToolbar(p: TouchProps) {
+  const [palette, setPalette] = useState(false);
+  const finger = (
+    <button className={tbtn(p.fingerDraws)} onClick={() => p.setFingerDraws(!p.fingerDraws)} data-testid="finger-draws"
+      aria-pressed={p.fingerDraws} aria-label={p.fingerDraws ? 'Finger draws (tap: finger pans)' : 'Finger pans (tap: finger draws)'}
+      title={p.fingerDraws ? 'One finger draws. Tap so one finger pans (Pencil still draws).' : 'One finger pans; draw with the Pencil. Tap so one finger draws too.'}>
+      {p.fingerDraws ? <Pointer className="h-5 w-5" /> : <PointerOff className="h-5 w-5" />}
+    </button>
+  );
+  const tools = TOOLS.map((t) => (
+    <button key={t.id} className={tbtn(p.tool === t.id)} onClick={() => p.setTool(t.id)} aria-label={t.label} aria-pressed={p.tool === t.id} data-tool={t.id}>
+      <t.icon className="h-5 w-5" />
+    </button>
+  ));
+  const history = (
+    <>
+      <button className={tbtn(false)} onClick={p.undo} disabled={!p.canUndo} aria-label="Undo"><Undo2 className={`h-5 w-5 ${p.canUndo ? '' : 'opacity-30'}`} /></button>
+      <button className={tbtn(false)} onClick={p.redo} disabled={!p.canRedo} aria-label="Redo"><Redo2 className={`h-5 w-5 ${p.canRedo ? '' : 'opacity-30'}`} /></button>
+      <button className={tbtn(false)} onClick={p.onDelete} disabled={!p.canDelete} aria-label="Delete"><Trash2 className={`h-5 w-5 ${p.canDelete ? '' : 'opacity-30'}`} /></button>
+      <button className={tbtn(false)} onClick={p.fit} aria-label="Fit"><Maximize className="h-5 w-5" /></button>
+    </>
+  );
+  const notes = p.onNotes && (
+    <button className={`${tbtn(false)} relative`} onClick={p.onNotes} aria-label="Notes" data-testid="notes-button">
+      <NotebookPen className="h-5 w-5" />
+      {!!p.notesCount && <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-[hsl(var(--brass))] px-1 text-[11px] font-bold text-stone-900">{p.notesCount}</span>}
+    </button>
+  );
+
+  if (p.orientation === 'side') {
+    return (
+      <div className="review-drawer pointer-events-auto grid max-h-full grid-cols-2 gap-1 overflow-y-auto overscroll-contain rounded-xl p-1.5" data-testid="toolbox"
+        onPointerDown={(e) => e.stopPropagation()}>
+        {tools}
+        <div className="col-span-2 my-0.5 h-px bg-black/40" />
+        <div className="col-span-2"><Swatches color={p.color} setColor={p.setColor} cols={2} /></div>
+        <div className="col-span-2 my-0.5 h-px bg-black/40" />
+        <Strokes stroke={p.stroke} setStroke={p.setStroke} color={p.color} />
+        {finger}
+        <div className="col-span-2 my-0.5 h-px bg-black/40" />
+        {history}
+        {notes}
+      </div>
+    );
+  }
+  return (
+    <div className="pointer-events-auto relative" data-testid="toolbox" onPointerDown={(e) => e.stopPropagation()}>
+      {palette && (
+        <motion.div initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="review-drawer absolute bottom-full left-0 right-0 mb-2 flex flex-col items-center gap-2 rounded-xl p-2">
+          <Swatches color={p.color} setColor={(c) => { p.setColor(c); setPalette(false); }} cols={4} />
+          <div className="flex gap-1"><Strokes stroke={p.stroke} setStroke={p.setStroke} color={p.color} /></div>
+        </motion.div>
+      )}
+      <div className="review-drawer flex flex-col gap-1 rounded-xl p-1.5">
+        <div className="flex justify-between gap-1">{tools}</div>
+        <div className="flex justify-between gap-1">
+          <button className={tbtn(palette)} onClick={() => setPalette(!palette)} aria-label="Colour and stroke" aria-expanded={palette} data-testid="palette">
+            <span className="block h-7 w-7 rounded-full border-2 border-amber-50" style={{ background: COLORS[p.color] }} />
+          </button>
+          {history}
+          {finger}
+          {notes}
+        </div>
       </div>
     </div>
+  );
+}
+
+/** A sheet anchored to the bottom of the visible viewport: above the tab bar, or above the iOS keyboard when open. */
+export function Sheet({ children, bottom = 0, label, wide = false, maxFrac = 1 }: { children: ReactNode; bottom?: number; label: string; wide?: boolean; maxFrac?: number }) {
+  const vv = useVisualViewport();
+  const room = (vv.keyboard > 40 ? vv.height : vv.height - bottom) - 16;
+  return createPortal(
+    <div data-view="reviews" className="pointer-events-none fixed inset-x-0 z-[70] flex justify-center px-2"
+      style={{ bottom: vv.keyboard > 40 ? vv.keyboard + 6 : bottom }}>
+      <motion.div initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+        role="dialog" aria-label={label}
+        className={`review-notepad pointer-events-auto flex w-full flex-col ${wide ? 'max-w-xl' : 'max-w-lg'} overflow-hidden rounded-xl shadow-2xl`}
+        style={{ maxHeight: Math.max(160, Math.min(room, vv.height * maxFrac)) }}
+        onPointerDown={(e) => e.stopPropagation()}>
+        {children}
+      </motion.div>
+    </div>,
+    document.body,
+  );
+}
+
+/** Text written ON the photo, typed in a sheet (16px, so iOS doesn't zoom); a live preview shows on the print. */
+export function TextSheet({ inputRef, value, color, isNew, onChange, onDone, onCancel }: {
+  inputRef: RefObject<HTMLTextAreaElement | null>; value: string; color: ColorName; isNew: boolean;
+  onChange: (v: string) => void; onDone: () => void; onCancel: () => void;
+}) {
+  return (
+    <Sheet label="Text on the photo" bottom={12}>
+      <div className="flex items-center gap-2 px-3 pt-2 text-sm">
+        <span className="h-4 w-4 rounded-full border border-black/40" style={{ background: COLORS[color] }} />
+        <span className="font-display">{isNew ? 'Write on the photo' : 'Edit the text'}</span>
+        <button onClick={onCancel} className="ml-auto grid h-11 w-11 place-items-center rounded-full opacity-70" aria-label="Cancel text"><X className="h-5 w-5" /></button>
+      </div>
+      <div className="flex items-end gap-2 px-3 pb-3">
+        <textarea ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} rows={2} placeholder="Type…" enterKeyHint="done"
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onDone(); } if (e.key === 'Escape') onCancel(); }}
+          className="min-h-11 flex-1 resize-none rounded-md border border-[hsl(var(--paper-edge))] bg-white/60 px-2 py-2 text-[16px] leading-snug outline-none focus:border-[hsl(var(--view-accent))]"
+          data-testid="text-sheet-input" />
+        <button onClick={onDone} className="tactile inline-flex h-11 items-center gap-1 rounded-full bg-[hsl(var(--view-accent))] px-4 font-semibold text-stone-950"><Check className="h-4 w-4" />Done</button>
+      </div>
+    </Sheet>
+  );
+}
+
+/** After drawing (or selecting) a mark on touch: its comment, in a bottom sheet. Not auto-focused (no keyboard pop per stroke). */
+export function CommentSheet({ shape, index, bottom, onComment, onFocus, onBlur, onDelete, onClose }: {
+  shape: Shape; index: number; bottom: number;
+  onComment: (text: string) => void; onFocus: () => void; onBlur: () => void; onDelete: () => void; onClose: () => void;
+}) {
+  return (
+    <Sheet label={`Comment on mark ${index + 1}`} bottom={bottom}>
+      <div className="flex items-center gap-2 px-3 pt-1.5">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full border-2 text-xs font-bold shadow"
+          style={{ background: COLORS[shape.color], color: shape.color === 'yellow' || shape.color === 'white' ? '#111' : '#fff', borderColor: shape.color === 'white' ? '#111' : '#fff' }}>{index + 1}</span>
+        <span className="min-w-0 flex-1 truncate text-xs opacity-70">{legendLine({ ...shape, n: index + 1, comment: '' }).replace(/^\d+\.\s/, '').replace(/:\s*$/, '')}</span>
+        <button onClick={onDelete} className="grid h-11 w-11 place-items-center rounded-full opacity-70" aria-label="Delete mark"><Trash2 className="h-5 w-5" /></button>
+        <button onClick={onClose} className="grid h-11 w-11 place-items-center rounded-full opacity-70" aria-label="Close comment"><ChevronDown className="h-5 w-5" /></button>
+      </div>
+      <div className="px-3 pb-3">
+        <textarea value={shape.comment ?? ''} onChange={(e) => onComment(e.target.value)} onFocus={onFocus} onBlur={onBlur} rows={2}
+          placeholder={shape.type === 'text' ? 'Extra comment (optional)' : 'What about it? (optional)'} enterKeyHint="done"
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); onClose(); } }}
+          className="w-full resize-none rounded-md border border-[hsl(var(--paper-edge))] bg-white/60 px-2 py-2 text-[16px] leading-snug outline-none focus:border-[hsl(var(--view-accent))]"
+          data-testid="comment-sheet" />
+      </div>
+    </Sheet>
   );
 }
