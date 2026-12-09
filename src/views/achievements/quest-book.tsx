@@ -225,19 +225,23 @@ export function QuestBook({
         {!done && !recurring && openPre.length > 0 && (
           <p className="text-center text-[11px] opacity-60">{openPre.length} prerequisite{openPre.length > 1 ? 's' : ''} still open (you can still complete it).</p>
         )}
-        {onToFactory && node.type === 'routine' && (
-          <button onClick={onToFactory} className="tactile flex w-full items-center justify-center gap-2 rounded-md border border-[hsl(var(--paper-edge))] py-2 text-sm" title="Make it a machine on the Factory floor (it leaves this map; status and streak stay)">
-            <Factory className="h-4 w-4" /> Put on the Factory floor
-          </button>
-        )}
-        {editMode && onDelete && (
-          <button
-            onClick={onDelete}
-            data-testid="delete-quest"
-            className="tactile flex w-full items-center justify-center gap-2 rounded-md border-2 border-[#b3261e] bg-[#b3261e]/10 py-2 text-sm font-semibold text-[#9c1f18] hover:bg-[#b3261e] hover:text-white"
-          >
-            <Trash2 className="h-4 w-4" /> Delete {node.type === 'skill' ? 'chapter hub' : node.type === 'routine' ? 'routine' : 'quest'}
-          </button>
+        {((onToFactory && node.type === 'routine') || (editMode && onDelete)) && (
+          <div className={`grid gap-2 ${onToFactory && node.type === 'routine' && editMode && onDelete ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {editMode && onDelete && (
+              <button
+                onClick={onDelete}
+                data-testid="delete-quest"
+                className="tactile flex min-h-10 items-center justify-center gap-1.5 rounded-md border-2 border-[#b3261e] bg-[#b3261e]/10 px-2 py-1.5 text-sm font-semibold text-[#9c1f18] hover:bg-[#b3261e] hover:text-white"
+              >
+                <Trash2 className="h-4 w-4 shrink-0" /> Delete {node.type === 'skill' ? 'chapter hub' : node.type === 'routine' ? 'routine' : 'quest'}
+              </button>
+            )}
+            {onToFactory && node.type === 'routine' && (
+              <button onClick={onToFactory} className="tactile flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-[hsl(var(--paper-edge))] px-2 py-1.5 text-sm" title="Make it a machine on the Factory floor (it leaves this map; status and streak stay)">
+                <Factory className="h-4 w-4 shrink-0" /> {editMode && onDelete ? 'To the Factory' : 'Put on the Factory floor'}
+              </button>
+            )}
+          </div>
         )}
       </div>
   </>);

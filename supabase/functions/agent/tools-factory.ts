@@ -210,10 +210,16 @@ export const FACTORY_TOOLS: Tool[] = [
           n.onFactory = true;
           const c = cells.get(id);
           if (c) { n.factoryX = c.col; n.factoryY = c.row; }
-          if (layout === 'chain' || !wasOn) {
+          const toFloor = (b: Belt) => tree.nodes[b.to] && (isOnFloor(tree.nodes[b.to]) || set.has(b.to));
+          if (layout === 'chain') {
             // keep belts to other machines already on the floor; rebuild the ones inside the group
-            const keep = wasOn ? beltsOf(n).filter(b => !set.has(b.to) && tree.nodes[b.to] && isOnFloor(tree.nodes[b.to])) : [];
+            const keep = wasOn ? beltsOf(n).filter(b => !set.has(b.to) && toFloor(b)) : [];
             n.factoryOut = [...keep, ...belts.filter(b => b.from === id).map(b => ({ to: b.to, port: null }))];
+          } else if (!wasOn) {
+            // keep: existing belts to floor members / the group stay; newly laid-out ones get the group's belts
+            const keep = beltsOf(n).filter(toFloor);
+            const add = cells.has(id) ? belts.filter(b => b.from === id && !keep.some(k => k.to === b.to)).map(b => ({ to: b.to, port: null })) : [];
+            n.factoryOut = [...keep, ...add];
           }
         }
         return { changed: ids.length, ...floorOut(tree) };

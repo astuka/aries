@@ -665,8 +665,8 @@ function EditToolbar({ narrow, tool, setTool, addType, setAddType, addShape, set
         </div>
       </div>
       {tool === 'add' && (
-        <div className={`mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[#3a3124] pt-1.5 ${narrow ? 'text-[12px]' : 'text-xs'}`}>
-          <div className="flex items-center gap-1" role="radiogroup" aria-label="New node type">
+        <div className={`q-strip mt-1.5 flex items-center gap-x-3 gap-y-1.5 border-t border-[#3a3124] pt-1.5 ${narrow ? '-mx-1.5 flex-nowrap overflow-x-auto px-1.5 text-[12px]' : 'flex-wrap text-xs'}`}>
+          <div className="flex shrink-0 items-center gap-1" role="radiogroup" aria-label="New node type">
             <span className="mr-0.5 text-muted-foreground">Type</span>
             {ADD_TYPES.map((t) => (
               <button key={t.id} role="radio" aria-checked={addType === t.id} title={t.hint} onClick={() => setAddType(t.id)} data-testid={`add-type-${t.id}`}
@@ -676,7 +676,7 @@ function EditToolbar({ narrow, tool, setTool, addType, setAddType, addShape, set
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-1" role="radiogroup" aria-label="Tile shape">
+          <div className="flex shrink-0 items-center gap-1" role="radiogroup" aria-label="Tile shape">
             <span className="mr-0.5 text-muted-foreground">Shape</span>
             {SHAPES.map((s) => (
               <button key={s} role="radio" aria-checked={addShape === s} title={s === 'auto' ? 'Automatic (by type)' : s} onClick={() => setAddShape(s)}
@@ -686,12 +686,12 @@ function EditToolbar({ narrow, tool, setTool, addType, setAddType, addShape, set
               </button>
             ))}
           </div>
-          <button onClick={onAddNow} className="q-chip tactile ml-auto flex items-center gap-1 rounded-md border border-[hsl(var(--view-accent))] px-2.5 py-1 text-[#ecdcb8]" data-testid="add-now">
+          <button onClick={onAddNow} className="q-chip tactile ml-auto flex shrink-0 items-center gap-1 rounded-md border border-[hsl(var(--view-accent))] px-2.5 py-1 text-[#ecdcb8]" data-testid="add-now">
             <Plus className="h-3.5 w-3.5" /> Add now
           </button>
         </div>
       )}
-      <div className={`mt-1 px-1 text-[#c9b48a] ${narrow ? 'text-[12px] leading-snug' : 'text-xs'}`} data-testid="edit-hint">{hint}</div>
+      <div className={`mt-1 px-1 text-[#c9b48a] ${narrow ? 'line-clamp-2 text-[12px] leading-snug' : 'text-xs'}`} data-testid="edit-hint">{hint}</div>
     </div>
   );
 }
