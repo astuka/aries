@@ -1,7 +1,11 @@
 /* Schedule view: WoW-calendar inspired frame, parchment tiles, brass trim. All art is CSS/inline SVG
    (no third-party assets). Colours come from the shared tokens; --view-accent is schedule royal blue. */
 
-.sched-root { --tile: 40 38% 86%; --tile-dim: 34 16% 70%; --wood: 24 22% 11%; --wood-2: 26 24% 15%; }
+.sched-root, .sched-root-vars { --tile: 40 38% 86%; --tile-dim: 34 16% 70%; --wood: 24 22% 11%; --wood-2: 26 24% 15%; }
+/* Bottom UI clears the phone tab bar (app shell publishes --app-bottom-inset) and the home indicator. */
+.sched-root, .sched-root-vars { --sched-bottom: calc(var(--app-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px)); }
+.sched-root { padding-bottom: calc(12px + var(--sched-bottom)); overscroll-behavior: none; touch-action: manipulation; }
+.sched-root.is-phone { padding-bottom: calc(6px + var(--sched-bottom)); padding-top: calc(8px + env(safe-area-inset-top, 0px)); }
 
 /* ── toolbar ─────────────────────────────────────────── */
 .sched-crumb { padding: 2px 6px; border-radius: 6px; color: hsl(var(--muted-foreground)); transition: color .15s, background .15s; }
@@ -100,7 +104,7 @@
   box-shadow: 0 1px 0 hsl(0 0% 100% / .6) inset, 0 1px 2px hsl(30 30% 20% / .35);
   transition: box-shadow .15s, transform .15s;
 }
-.sched-token-wrap:hover .sched-token { box-shadow: 0 1px 0 hsl(0 0% 100% / .6) inset, 0 4px 10px -3px hsl(30 30% 10% / .6); border-color: hsl(var(--tint)); }
+@media (hover: hover) { .sched-token-wrap:hover .sched-token { box-shadow: 0 1px 0 hsl(0 0% 100% / .6) inset, 0 4px 10px -3px hsl(30 30% 10% / .6); border-color: hsl(var(--tint)); } }
 .sched-emblem {
   color: hsl(45 60% 92%);
   background: radial-gradient(circle at 35% 30%, hsl(var(--tint) / 1), hsl(var(--tint) / .75) 60%, hsl(0 0% 0% / .55));
@@ -178,4 +182,89 @@
 @media (prefers-reduced-motion: reduce) {
   .sched-tile, .sched-token, .sched-flip, .sched-tool, .sched-btn, .sched-col, .sched-drawer { transition: none !important; }
   .sched-flip:hover, .sched-tool:hover, .sched-btn:hover { transform: none; }
+}
+
+
+/* ── touch ──────────────────────────────────────────── */
+.sched-body, .sched-hours { touch-action: pan-y; }  /* vertical scroll stays native; sideways swipes + pinch come to us */
+.sched-draggable { touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+/* Long-press feedback: the token swells and its shadow grows while the hold timer runs. */
+.sched-token-arming { transition: transform .3s ease-out; transform: scale(1.06) !important; }
+.sched-token-arming .sched-token { transition: box-shadow .3s ease-out; box-shadow: 0 0 0 2px hsl(var(--brass)), 0 10px 18px -6px hsl(0 0% 0% / .6); }
+.sched-close { min-width: 32px; min-height: 32px; }
+.sched-drawer-btn { display: inline-flex; align-items: center; gap: 6px; }
+.sched-drawer-btn.is-on { background: hsl(var(--view-accent) / .35); }
+
+@media (hover: none), (pointer: coarse) {
+  .sched-tool, .sched-drawer-btn { min-height: 44px; padding: 0 14px; }
+  .sched-zoom-btn { min-height: 40px; }
+  .sched-zoom-step { min-height: 40px; min-width: 36px; }
+  .sched-flip { width: 44px; height: 44px; }
+  .sched-btn { min-height: 44px; padding: 0 14px; font-size: 14px; }
+  .sched-close { min-width: 44px; min-height: 44px; }
+  .sched-filter input { font-size: 16px; }   /* >= 16px or iOS zooms the page */
+  .sched-filter { padding-top: 6px; padding-bottom: 6px; }
+  .sched-crumb { padding: 8px 8px; }
+  .sched-more { min-height: 24px; }
+}
+
+/* ── phone ──────────────────────────────────────────── */
+.sched-root.is-phone .sched-toolbar-right { width: 100%; }
+.sched-root.is-phone .sched-zoom { flex: 1; }
+.sched-root.is-phone .sched-zoom-btn { flex: 1; padding: 3px 4px; }
+.sched-root.is-phone .sched-frame header { padding: 8px 8px 6px; }
+.sched-root.is-phone .sched-banner { min-width: 0; flex: 1; padding: 6px 22px 7px; font-size: 17px; white-space: nowrap; }
+.sched-root.is-phone .sched-corner { width: 26px; height: 26px; }
+.sched-root.is-phone .sched-footer { font-size: 10.5px; }
+
+/* Narrow month tiles (iPad portrait): the title matters more than the time on a chip. */
+.sched-tile { container-type: inline-size; }
+@container (max-width: 118px) { .sched-chip-time { display: none; } }
+.sched-tile-compact { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.sched-tile-compact .sched-daynum { min-width: 0; padding: 0 4px; font-size: 14px; line-height: 19px; text-align: center; }
+.sched-dots { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; max-width: 100%; padding: 0 1px; }
+.sched-dot { width: 7px; height: 7px; border-radius: 99px; background: hsl(var(--tint)); box-shadow: 0 0 0 1px hsl(var(--brass) / .7); }
+.sched-dot.is-ghost { background: transparent; box-shadow: inset 0 0 0 1.5px hsl(var(--tint) / .8); }
+.sched-dot.is-done { opacity: .35; }
+.sched-dot.is-late { box-shadow: 0 0 0 1.5px hsl(4 60% 45%); }
+.sched-dot-count { font-size: 10px; font-weight: 700; line-height: 1; color: hsl(214 45% 35%); }
+.sched-root.is-phone .sched-week-rune { font-size: 10px; }
+
+.sched-tray-strip { max-height: 128px; }
+.sched-tray-row { touch-action: pan-x; overscroll-behavior-x: contain; scrollbar-width: none; padding-bottom: 2px; }
+.sched-tray-row::-webkit-scrollbar { display: none; }
+
+/* ── bottom sheets (drawer, details) ────────────────── */
+.sched-sheet-scrim { background: hsl(24 30% 4% / .5); animation: sched-fade .2s ease-out; }
+.sched-sheet {
+  bottom: var(--app-bottom-inset, 0px); max-height: min(78dvh, 680px); border-radius: 18px 18px 0 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px); overscroll-behavior: contain;
+  animation: sched-sheet-in .32s cubic-bezier(.2, .9, .3, 1); transition: transform .26s cubic-bezier(.2, .9, .3, 1), box-shadow .16s;
+}
+.sched-sheet.sched-drawer { border-bottom: 0; }
+@media (min-width: 640px) { .sched-sheet { margin: 0 auto; max-width: 720px; } }
+.sched-sheet.is-collapsed { transform: translateY(calc(100% - 66px - env(safe-area-inset-bottom, 0px))); }
+.sched-sheet-body { touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+.sched-sheet-grab { display: grid; place-items: center; height: 24px; touch-action: none; cursor: grab; }
+.sched-sheet-handle { width: 42px; height: 5px; border-radius: 99px; background: hsl(var(--paper-ink) / .28); }
+.sched-drop-strip {
+  bottom: calc(10px + var(--sched-bottom)); height: 64px; border-radius: 14px; font-size: 15px; color: hsl(var(--paper));
+  background: hsl(var(--wood) / .95); border: 2px dashed hsl(var(--view-accent) / .8); box-shadow: 0 10px 30px -8px hsl(0 0% 0% / .8);
+  animation: sched-sheet-in .22s ease-out;
+}
+.sched-drop-strip.is-hot { border-style: solid; border-color: hsl(var(--view-accent)); box-shadow: 0 0 26px hsl(var(--view-accent) / .7); }
+.sched-popover.is-sheet {
+  left: 0; right: 0; bottom: var(--app-bottom-inset, 0px); width: auto; max-height: 80dvh; overflow-y: auto;
+  border-radius: 18px 18px 0 0; border-bottom: 0; padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px)); gap: 10px;
+}
+.sched-popover.is-sheet > .sched-sheet-handle { margin: 0 auto 4px; }
+.sched-popover.is-sheet h4 { font-size: 19px; }
+.sched-popover.is-sheet .sched-btn { flex: 1 1 auto; justify-content: center; }
+.sched-toast { bottom: calc(24px + var(--sched-bottom)); }
+@keyframes sched-sheet-in { from { transform: translateY(100%); } }
+@keyframes sched-fade { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .sched-sheet, .sched-sheet-scrim, .sched-drop-strip { animation: none !important; transition: none !important; }
+  .sched-token-arming { transition: none; }
 }

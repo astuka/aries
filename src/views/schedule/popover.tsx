@@ -1,5 +1,6 @@
 // Compact detail card for a token: title, when, context, recurrence, description and quick actions.
 import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import { format } from 'date-fns';
 import { CalendarX, Check, Clock, ExternalLink, Repeat, X, ZoomIn } from 'lucide-react';
@@ -10,8 +11,8 @@ import { Emblem } from './token';
 
 export type PopoverState = { todo: Todo; rect: DOMRect; item?: Item };
 
-export function DetailPopover({ state, onClose, onComplete, onClearTime, onUnschedule, onOpenDay }: {
-  state: PopoverState; onClose: () => void; onComplete: (t: Todo) => void; onClearTime: (t: Todo) => void;
+export function DetailPopover({ state, sheet = false, onClose, onComplete, onClearTime, onUnschedule, onOpenDay }: {
+  state: PopoverState; sheet?: boolean; onClose: () => void; onComplete: (t: Todo) => void; onClearTime: (t: Todo) => void;
   onUnschedule: (t: Todo) => void; onOpenDay: (d: Date) => void;
 }) {
   const { todo, rect, item } = state;
@@ -26,32 +27,41 @@ export function DetailPopover({ state, onClose, onComplete, onClearTime, onUnsch
   const { label } = contextStyle(todo.context);
 
   useEffect(() => {
-    const down = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const down = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        if (sheet) e.stopPropagation(); // a tap outside the sheet only closes it (no stray zoom/open underneath)
+        onClose();
+      }
+    };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
-    const t = setTimeout(() => window.addEventListener('pointerdown', down), 0);
+    const t = setTimeout(() => window.addEventListener('pointerdown', down, true), 0);
     window.addEventListener('keydown', key, true);
-    return () => { clearTimeout(t); window.removeEventListener('pointerdown', down); window.removeEventListener('keydown', key, true); };
-  }, [onClose]);
+    return () => { clearTimeout(t); window.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key, true); };
+  }, [onClose, sheet]);
 
-  return (
+  // Portalled to <body> so a transformed ancestor in the app shell can never re-anchor `position: fixed`.
+  return createPortal(
+    <div data-view="schedule" className="sched-root-vars">
+    {sheet && <div className="sched-sheet-scrim fixed inset-0 z-[69]" aria-hidden />}
     <motion.div
       ref={ref}
       role="dialog"
       aria-label={todo.title}
       data-testid="detail-popover"
-      className="sched-popover fixed z-[70] flex flex-col gap-2 p-3.5"
-      style={{ left, top, width: W, transformOrigin: left > rect.left ? 'left top' : 'right top' }}
-      initial={reduce ? false : { opacity: 0, scale: 0.92, rotate: -1.5 }}
-      animate={{ opacity: 1, scale: 1, rotate: 0 }}
-      transition={{ type: 'spring', stiffness: 460, damping: 26 }}
+      className={`sched-popover fixed z-[70] flex flex-col gap-2 p-3.5 ${sheet ? 'is-sheet' : ''}`}
+      style={sheet ? undefined : { left, top, width: W, transformOrigin: left > rect.left ? 'left top' : 'right top' }}
+      initial={reduce ? false : sheet ? { y: 260, opacity: 0.6 } : { opacity: 0, scale: 0.92, rotate: -1.5 }}
+      animate={sheet ? { y: 0, opacity: 1 } : { opacity: 1, scale: 1, rotate: 0 }}
+      transition={{ type: 'spring', stiffness: 460, damping: sheet ? 36 : 26 }}
     >
+      {sheet && <div className="sched-sheet-handle" aria-hidden />}
       <div className="flex items-start gap-2">
         <Emblem ctx={todo.context} size={30} />
         <div className="min-w-0 flex-1">
           <h4 className="font-display text-[17px] leading-tight">{todo.title}</h4>
           <div className="text-[12px] opacity-70">{label}{todo.priority ? ` · ${todo.priority} priority` : ''}{todo.difficulty ? ` · ${todo.difficulty}` : ''}</div>
         </div>
-        <button onClick={onClose} className="rounded p-0.5 opacity-60 hover:opacity-100" aria-label="Close"><X className="h-4 w-4" /></button>
+        <button onClick={onClose} className="sched-close rounded p-0.5 opacity-60 hover:opacity-100" aria-label="Close"><X className="h-4 w-4" /></button>
       </div>
       <div className="flex flex-col gap-1 text-[13px]">
         <div className="flex items-center gap-1.5">
@@ -79,5 +89,7 @@ export function DetailPopover({ state, onClose, onComplete, onClearTime, onUnsch
         </div>
       )}
     </motion.div>
+    </div>,
+    document.body,
   );
 }

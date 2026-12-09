@@ -18,8 +18,8 @@ function useNow() {
   return now;
 }
 
-export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen }: {
-  days: Date[]; items: Item[]; focus: Date; mode: 'week' | 'day';
+export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen, compact = false }: {
+  days: Date[]; items: Item[]; focus: Date; mode: 'week' | 'day'; compact?: boolean;
   onFocus: (d: Date) => void; onZoomDay: (d: Date, el?: HTMLElement) => void;
   onOpen: (todo: Todo, rect: DOMRect, item?: Item) => void;
 }) {
@@ -37,22 +37,29 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dayKey(days[0]), days.length]);
 
-  const cols = `56px repeat(${days.length}, minmax(0, 1fr))`;
+  const cols = `${compact ? 38 : 56}px repeat(${days.length}, minmax(0, 1fr))`;
   const allDay = (d: Date) => itemsOn(items, d).filter((i) => !i.timed);
 
   return (
-    <div className={cn('flex h-full min-h-0', mode === 'day' && 'gap-3')}>
+    <div className={cn('flex h-full min-h-0', mode === 'day' && (compact ? 'flex-col gap-2' : 'gap-3'))}>
       {mode === 'day' && (
+        // Phone: a short strip above the hours (cards scroll sideways); otherwise a column on the left.
         <div
           data-drop="allday"
           data-date={dayKey(days[0])}
           data-testid={`allday-${dayKey(days[0])}`}
-          className={cn('sched-tray flex w-56 shrink-0 flex-col gap-1.5 overflow-y-auto p-2', hot === `allday:${dayKey(days[0])}` && 'sched-tile-hot')}
+          className={cn('sched-tray flex shrink-0 gap-1.5 p-2', compact ? 'sched-tray-strip flex-col' : 'w-56 flex-col overflow-y-auto',
+            hot === `allday:${dayKey(days[0])}` && 'sched-tile-hot')}
         >
-          <div className="font-display text-[13px] tracking-wide text-[hsl(var(--paper-ink))]">No time yet</div>
-          <p className="-mt-1 text-[11px] leading-snug opacity-70">Due today, any time. Drag onto an hour to slot it in; drop here to clear its time.</p>
-          {allDay(days[0]).map((it) => <EventToken key={it.key} item={it} variant="card" onOpen={onOpen} />)}
-          {allDay(days[0]).length === 0 && <div className="sched-empty mt-2 text-center text-[12px]">Nothing loose today</div>}
+          <div className="flex items-baseline gap-2">
+            <div className="font-display text-[13px] tracking-wide text-[hsl(var(--paper-ink))]">No time yet</div>
+            {compact && <span className="text-[11px] opacity-65">hold a card, drag it onto an hour</span>}
+          </div>
+          {!compact && <p className="-mt-1 text-[11px] leading-snug opacity-70">Due today, any time. Drag onto an hour to slot it in; drop here to clear its time.</p>}
+          <div className={cn(compact ? 'sched-tray-row flex gap-1.5 overflow-x-auto' : 'contents')}>
+            {allDay(days[0]).map((it) => <EventToken key={it.key} item={it} variant="card" onOpen={onOpen} className={compact ? 'w-[176px] shrink-0' : undefined} />)}
+            {allDay(days[0]).length === 0 && <div className={cn('sched-empty text-center text-[12px]', compact ? 'py-1' : 'mt-2')}>Nothing loose today</div>}
+          </div>
         </div>
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -68,12 +75,12 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen 
               className={cn('sched-dayhead flex items-baseline justify-center gap-1.5', isToday(d) && 'sched-dayhead-today', isSameDay(d, focus) && mode === 'week' && 'sched-dayhead-focus')}
               title={mode === 'week' ? format(d, "'Open' EEEE") : undefined}
             >
-              <span className="font-display text-[13px] tracking-wider opacity-80">{format(d, mode === 'day' ? 'EEEE' : 'EEE')}</span>
-              <motion.span layoutId={`daynum-${dayKey(d)}`} className="font-display text-[22px] leading-none">{format(d, 'd')}</motion.span>
+              <span className="font-display text-[13px] tracking-wider opacity-80">{format(d, mode === 'day' && !compact ? 'EEEE' : 'EEE')}</span>
+              <motion.span layoutId={`daynum-${dayKey(d)}`} className={cn('font-display leading-none', compact ? 'text-[19px]' : 'text-[22px]')}>{format(d, 'd')}</motion.span>
               {mode === 'day' && (() => {
                 const real = itemsOn(items, d).filter((i) => !i.ghost && !i.done);
                 const loose = real.filter((i) => !i.timed).length;
-                return <span className="text-[12.5px] opacity-75">· {real.length} due{loose ? `, ${loose} without a time` : ''}</span>;
+                return <span className="text-[12.5px] opacity-75">· {real.length} due{loose ? (compact ? `, ${loose} untimed` : `, ${loose} without a time`) : ''}</span>;
               })()}
             </button>
           ))}
@@ -81,7 +88,7 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen 
         {/* All-day strip (week) */}
         {mode === 'week' && (
           <div className="grid shrink-0 gap-x-[4px] pb-1.5" style={{ gridTemplateColumns: cols }}>
-            <span className="self-center pr-1 text-right text-[10px] uppercase tracking-wider text-muted-foreground">all day</span>
+            <span className="self-center pr-1 text-right text-[10px] uppercase leading-tight tracking-wider text-muted-foreground">all day</span>
             {days.map((d) => (
               <div
                 key={dayKey(d)}
@@ -101,7 +108,7 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen 
           <div className="grid gap-x-[4px]" style={{ gridTemplateColumns: cols, height: 24 * HOUR_PX }}>
             <div className="relative">
               {HOURS.map((h) => (
-                <span key={h} className="absolute right-2 -translate-y-1/2 text-[10.5px] tabular-nums text-muted-foreground" style={{ top: h * HOUR_PX }}>
+                <span key={h} className={cn('absolute -translate-y-1/2 whitespace-nowrap text-[10.5px] tabular-nums text-muted-foreground', compact ? 'right-1' : 'right-2')} style={{ top: h * HOUR_PX }}>
                   {hourLabel(h)}
                 </span>
               ))}

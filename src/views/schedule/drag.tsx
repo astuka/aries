@@ -1,5 +1,6 @@
-// Hearthstone-style pick-up/drop for event tokens. Pointer events (mouse, pen, touch) with a 5px
-// threshold so a plain click still opens the detail popover. The lifted token follows the cursor
+// Hearthstone-style pick-up/drop for event tokens. Pointer events (mouse, pen, touch). Mouse and pen
+// pick up after a 5px threshold so a plain click still opens the detail popover; a finger has to
+// press and hold (LONG_PRESS_MS) so a swipe over a token still scrolls the hour grid or pages. The lifted token follows the cursor
 // through a spring (a little lag), tilts with horizontal velocity, and returns home on a miss.
 // Drop targets are plain DOM elements carrying data-drop (see resolveTarget).
 import {
@@ -42,6 +43,11 @@ export const targetKey = (t: DropTarget | null) =>
   !t ? '' : t.kind === 'col' ? `col:${t.date}` : t.kind === 'flip' ? `flip:${t.dir}` : t.kind === 'unscheduled' ? 'unscheduled' : `${t.kind}:${t.date}`;
 
 type Source = 'grid' | 'drawer' | 'overdue';
+
+const LONG_PRESS_MS = 300;
+const TOUCH_SLOP = 10;
+/** Read by the swipe / pinch gestures in index.tsx so they never fire during a token drag. */
+export const dragGesture = { active: false, pending: false };
 type DragState = { todo: Todo; source: Source; width: number; ghostKey: string };
 
 type Ctx = {
@@ -49,6 +55,7 @@ type Ctx = {
   target: DropTarget | null;
   settled: string | null; // todo id that just landed (plays the settle bounce)
   begin: (e: React.PointerEvent, todo: Todo, opts: { source: Source; itemKey: string; onClick: (r: DOMRect) => void }) => void;
+  arming: string | null; // item key being long-pressed (touch): plays the pick-up wobble
 };
 const DragCtx = createContext<Ctx | null>(null);
 export function useDrag() {
@@ -85,6 +92,7 @@ export function DragProvider({ children, onDrop, onFlip }: {
   const [target, setTarget] = useState<DropTarget | null>(null);
   const [settled, setSettled] = useState<string | null>(null);
   const [returning, setReturning] = useState(false);
+  const [arming, setArming] = useState<string | null>(null);
   const x = useMotionValue(0), y = useMotionValue(0);
   const sx = useSpring(x, { stiffness: 520, damping: 34, mass: 0.7 });
   const sy = useSpring(y, { stiffness: 520, damping: 34, mass: 0.7 });
@@ -96,13 +104,19 @@ export function DragProvider({ children, onDrop, onFlip }: {
   const live = useRef<{ targetK: string; flipTimer: number | null; raf: number | null; px: number; py: number; grabY: number } | null>(null);
 
   const begin: Ctx['begin'] = useCallback((e, todo, opts) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || live.current || dragGesture.pending) return;
     const el = e.currentTarget as HTMLElement;
     const rect = el.getBoundingClientRect();
     const sx0 = e.clientX, sy0 = e.clientY;
     const grabX = Math.min(sx0 - rect.left, 60), grabY = sy0 - rect.top;
+    const pid = e.pointerId;
+    const touch = e.pointerType === 'touch';
     let started = false;
+    let armed = !touch; // a finger must hold still first
+    let holdTimer: number | null = null;
+    let lastX = sx0, lastY = sy0;
     const width = Math.max(150, Math.min(240, rect.width));
+    dragGesture.pending = true;
 
     const setT = (t: DropTarget | null) => {
       const L = live.current; if (!L) return;
@@ -126,17 +140,42 @@ export function DragProvider({ children, onDrop, onFlip }: {
       }
       L.raf = requestAnimationFrame(autoscroll);
     };
+    const start = (px: number, py: number) => {
+      started = true;
+      dragGesture.active = true;
+      setArming(null);
+      live.current = { targetK: '', flipTimer: null, raf: null, px, py, grabY };
+      x.jump(rect.left); y.jump(rect.top); sx.jump(rect.left); sy.jump(rect.top);
+      setReturning(false);
+      setDrag({ todo, source: opts.source, width, ghostKey: opts.itemKey });
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'grabbing';
+      live.current.raf = requestAnimationFrame(autoscroll);
+      x.set(px - grabX); y.set(py - grabY);
+      setT(resolveTarget(px, py, grabY));
+    };
+    if (touch) {
+      setArming(opts.itemKey);
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        armed = true;
+        try { navigator.vibrate?.(12); } catch { /* not supported (iOS) */ }
+        start(lastX, lastY); // lift in place; the finger then carries it
+      }, LONG_PRESS_MS);
+    }
+    // While a finger drag is live, swallow touchmove so the page/hour grid does not scroll under it.
+    const touchMove = (ev: TouchEvent) => { if (started && ev.cancelable) ev.preventDefault(); };
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      lastX = ev.clientX; lastY = ev.clientY;
+      if (!armed) {
+        // Moved before the long-press fired: it's a scroll or a swipe, not a pick-up.
+        if (Math.hypot(ev.clientX - sx0, ev.clientY - sy0) > TOUCH_SLOP) finish(null, true);
+        return;
+      }
       if (!started) {
         if (Math.hypot(ev.clientX - sx0, ev.clientY - sy0) < 5) return;
-        started = true;
-        live.current = { targetK: '', flipTimer: null, raf: null, px: ev.clientX, py: ev.clientY, grabY };
-        x.jump(rect.left); y.jump(rect.top); sx.jump(rect.left); sy.jump(rect.top);
-        setReturning(false);
-        setDrag({ todo, source: opts.source, width, ghostKey: opts.itemKey });
-        document.body.style.userSelect = 'none';
-        document.body.style.cursor = 'grabbing';
-        live.current.raf = requestAnimationFrame(autoscroll);
+        start(ev.clientX, ev.clientY);
       }
       ev.preventDefault();
       const L = live.current!; L.px = ev.clientX; L.py = ev.clientY;
@@ -149,6 +188,12 @@ export function DragProvider({ children, onDrop, onFlip }: {
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', cancel);
       window.removeEventListener('keydown', key, true);
+      window.removeEventListener('touchmove', touchMove);
+      el.removeEventListener('contextmenu', noMenu);
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      setArming(null);
+      dragGesture.pending = false;
+      dragGesture.active = false;
       if (!started) { if (!cancelled && ev) opts.onClick(rect); return; }
       const L = live.current; live.current = null;
       if (L?.flipTimer) clearTimeout(L.flipTimer);
@@ -168,18 +213,23 @@ export function DragProvider({ children, onDrop, onFlip }: {
         window.setTimeout(() => { setDrag(null); setReturning(false); }, reduce ? 0 : 260);
       }
     };
-    const up = (ev: PointerEvent) => finish(ev, false);
-    const cancel = () => finish(null, true);
+    const up = (ev: PointerEvent) => { if (ev.pointerId === pid) finish(ev, false); };
+    // A browser pan steals the pointer before the long-press: just forget the press. After pick-up we
+    // swallow touchmove, so a cancel then means the OS took the touch (call, notification): fly home.
+    const cancel = (ev: PointerEvent) => { if (ev.pointerId === pid) finish(null, true); };
+    const noMenu = (ev: Event) => ev.preventDefault(); // long-press must not open a context menu
     const key = (ev: KeyboardEvent) => { if (ev.key === 'Escape' && started) { ev.stopPropagation(); finish(null, true); } };
     window.addEventListener('pointermove', move, { passive: false });
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', cancel);
     window.addEventListener('keydown', key, true);
+    window.addEventListener('touchmove', touchMove, { passive: false });
+    el.addEventListener('contextmenu', noMenu);
   }, [reduce, x, y, sx, sy]);
 
   useEffect(() => () => { document.body.style.userSelect = ''; document.body.style.cursor = ''; }, []);
 
-  const value = useMemo(() => ({ drag, target, settled, begin }), [drag, target, settled, begin]);
+  const value = useMemo(() => ({ drag, target, settled, begin, arming }), [drag, target, settled, begin, arming]);
   return (
     <DragCtx.Provider value={value}>
       {children}

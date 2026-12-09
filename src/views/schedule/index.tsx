@@ -4,14 +4,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { addDays, eachDayOfInterval, endOfWeek, format, getWeek, isSameDay, isSameMonth, isSameWeek, startOfDay, startOfWeek } from 'date-fns';
-import { CalendarDays, ChevronLeft, ChevronRight, Minus, Plus, Undo2, X } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Inbox, Minus, Plus, Undo2, X } from 'lucide-react';
+import { hasDueTime } from '@/lib/recurrence';
 import { useTodos } from '@/hooks/use-todos';
 import { useTodoActions } from '@/hooks/use-todo-actions';
 import type { Todo } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { isRecurring } from '@/lib/recurrence';
 import { ZOOMS, buildItems, describeDue, dropDate, parseDayKey, stepAnchor, visibleRange, type Item, type Zoom } from './lib';
-import { DragProvider, type DropTarget } from './drag';
+import { DragProvider, dragGesture, type DropTarget } from './drag';
+import { useMedia, PHONE_QUERY, NARROW_QUERY, TOUCH_QUERY } from './use-media';
 import { MonthView } from './month-view';
 import { TimeGrid } from './time-grid';
 import { SidePanel } from './side-panel';
@@ -41,10 +43,19 @@ export function ScheduleView() {
   const { todos, updateTodo, isLoading } = useTodos();
   const { handleCheckChange } = useTodoActions();
   const reduce = useReducedMotion();
-  const [zoom, setZoom] = useState<Zoom>(() => store.get<Zoom>('aries.schedule.zoom', 'month'));
+  const phone = useMedia(PHONE_QUERY); // iPhone portrait: day-first, 3-day week, dot month, bottom sheets
+  const narrow = useMedia(NARROW_QUERY); // iPad portrait and below: the drawer becomes a bottom sheet
+  const touch = useMedia(TOUCH_QUERY);
+  // Phones remember their own zoom (day by default), so the desktop's month choice doesn't follow you.
+  const zoomKey = phone ? 'aries.schedule.zoom.phone' : 'aries.schedule.zoom';
+  const [zoom, setZoom] = useState<Zoom>(() => (window.matchMedia(PHONE_QUERY).matches
+    ? store.get<Zoom>('aries.schedule.zoom.phone', 'day') : store.get<Zoom>('aries.schedule.zoom', 'month')));
   const [focus, setFocus] = useState<Date>(() => startOfDay(new Date()));
   const [anim, setAnim] = useState<Anim>({ kind: 'page', dir: 0, ox: 50, oy: 50 });
   const [panel, setPanel] = useState<boolean>(() => store.get('aries.schedule.panel', true));
+  const [sheet, setSheet] = useState(false); // narrow screens: drawer bottom sheet, closed by default
+  const drawerOpen = narrow ? sheet : panel;
+  const toggleDrawer = useCallback(() => (narrow ? setSheet((s) => !s) : setPanel((p) => !p)), [narrow]);
   const [pop, setPop] = useState<PopoverState | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const undoStack = useRef<Undo[]>([]);
@@ -52,11 +63,18 @@ export function ScheduleView() {
   const rootRef = useRef<HTMLDivElement>(null);
   const lastWheel = useRef(0);
 
-  useEffect(() => store.set('aries.schedule.zoom', zoom), [zoom]);
+  useEffect(() => store.set(zoomKey, zoom), [zoom, zoomKey]);
   useEffect(() => store.set('aries.schedule.panel', panel), [panel]);
 
-  const range = visibleRange(zoom, focus);
+  // On a phone the week zoom is a 3-day strip starting at the focused day (7 columns don't fit).
+  const threeDay = phone && zoom === 'week';
+  const range = threeDay ? { start: focus, end: addDays(focus, 3) } : visibleRange(zoom, focus);
   const items = useMemo(() => buildItems(todos, range.start, range.end), [todos, range.start.getTime(), range.end.getTime()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const looseCount = useMemo(() => todos.filter((t) => !t.completed && !t.dueDate).length, [todos]);
+  const overdueCount = useMemo(() => {
+    const now = new Date(), today = startOfDay(now);
+    return todos.filter((t) => !t.completed && t.dueDate && (new Date(t.dueDate) < today || (hasDueTime(t.dueDate) && new Date(t.dueDate) < now))).length;
+  }, [todos]);
   const todayCount = useMemo(() => buildItems(todos, startOfDay(new Date()), addDays(startOfDay(new Date()), 1)).filter((i) => !i.done && !i.ghost).length, [todos]);
 
   // ── navigation ──
@@ -81,17 +99,17 @@ export function ScheduleView() {
   const page = useCallback((dir: number) => {
     setPop(null);
     setAnim({ kind: 'page', dir, ox: 50, oy: 50 });
-    setFocus((f) => stepAnchor(zoom, f, dir));
-  }, [zoom]);
+    setFocus((f) => (threeDay ? addDays(f, dir * 3) : stepAnchor(zoom, f, dir)));
+  }, [zoom, threeDay]);
   const moveFocus = useCallback((days: number) => {
     setPop(null);
     setFocus((f) => {
       const n = addDays(f, days);
-      const crosses = zoom === 'month' ? !isSameMonth(n, f) : zoom === 'week' ? !isSameWeek(n, f) : true;
+      const crosses = zoom === 'month' ? !isSameMonth(n, f) : zoom === 'week' && !threeDay ? !isSameWeek(n, f) : true;
       if (crosses) setAnim({ kind: 'page', dir: Math.sign(days), ox: 50, oy: 50 });
       return n;
     });
-  }, [zoom]);
+  }, [zoom, threeDay]);
   const goToday = useCallback(() => {
     const t = startOfDay(new Date());
     setPop(null);
@@ -145,7 +163,7 @@ export function ScheduleView() {
         ArrowUp: () => moveFocus(zoom === 'day' ? -1 : -7), ArrowDown: () => moveFocus(zoom === 'day' ? 1 : 7),
         m: () => zoomTo('month'), w: () => zoomTo('week'), d: () => zoomTo('day'), t: goToday,
         '+': () => zoomStep(1), '=': () => zoomStep(1), '-': () => zoomStep(-1), Enter: () => zoomStep(1),
-        Escape: () => zoomStep(-1), PageUp: () => page(-1), PageDown: () => page(1), u: () => setPanel((p) => !p),
+        Escape: () => zoomStep(-1), PageUp: () => page(-1), PageDown: () => page(1), u: toggleDrawer,
       };
       const fn = map[k.length === 1 ? k.toLowerCase() : k];
       if (!fn) return;
@@ -155,7 +173,7 @@ export function ScheduleView() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoom, pop, moveFocus, zoomTo, zoomStep, goToday, page, doUndo]);
+  }, [zoom, pop, moveFocus, zoomTo, zoomStep, goToday, page, doUndo, toggleDrawer]);
 
   // ── Ctrl/pinch wheel zoom (pinch on a trackpad arrives as ctrl+wheel) ──
   useEffect(() => {
@@ -173,19 +191,82 @@ export function ScheduleView() {
     return () => el.removeEventListener('wheel', onWheel);
   }, [zoomStep]);
 
+  // ── touch: swipe sideways to page, pinch to zoom; Safari trackpad pinch (gesture events) too ──
+  const gestureFns = useRef({ page, zoomStep });
+  gestureFns.current = { page, zoomStep };
+  const lastPinch = useRef(0);
+  useEffect(() => {
+    const el = bodyRef.current, root = rootRef.current; if (!el || !root) return;
+    type P = { x0: number; y0: number; x: number; y: number; t: number };
+    const pts = new Map<number, P>();
+    let multi = false, pinched = false, d0 = 0;
+    const cellAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-date]') ?? null;
+    const down = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return;
+      pts.set(e.pointerId, { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: performance.now() });
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; d0 = Math.hypot(a.x - b.x, a.y - b.y); multi = true; pinched = false; }
+    };
+    const move = (e: PointerEvent) => {
+      const p = pts.get(e.pointerId); if (!p) return;
+      p.x = e.clientX; p.y = e.clientY;
+      if (pts.size !== 2 || pinched || d0 < 10 || dragGesture.active) return;
+      const [a, b] = [...pts.values()];
+      const r = Math.hypot(a.x - b.x, a.y - b.y) / d0;
+      if (r > 1.35 || r < 0.72) {
+        pinched = true; lastPinch.current = Date.now();
+        const cell = cellAt((a.x + b.x) / 2, (a.y + b.y) / 2);
+        gestureFns.current.zoomStep(r > 1 ? 1 : -1, cell?.dataset.date ? parseDayKey(cell.dataset.date) : undefined, cell);
+      }
+    };
+    const up = (e: PointerEvent) => {
+      const p = pts.get(e.pointerId); if (!p) return;
+      pts.delete(e.pointerId);
+      if (e.type === 'pointerup' && !multi && !dragGesture.active && pts.size === 0) {
+        const dx = p.x - p.x0, dy = p.y - p.y0, dt = performance.now() - p.t;
+        if (Math.abs(dx) > 56 && Math.abs(dx) > 1.6 * Math.abs(dy) && dt < 800) gestureFns.current.page(dx < 0 ? 1 : -1);
+      }
+      if (pts.size === 0) { multi = false; pinched = false; }
+    };
+    const gStart = (e: Event) => e.preventDefault();
+    const gEnd = (e: Event) => {
+      e.preventDefault();
+      if (Date.now() - lastPinch.current < 900) return; // a touch pinch already zoomed (iOS sends both)
+      const s = (e as Event & { scale?: number }).scale ?? 1;
+      if (s > 1.25 || s < 0.8) gestureFns.current.zoomStep(s > 1 ? 1 : -1);
+    };
+    el.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    root.addEventListener('gesturestart', gStart);
+    root.addEventListener('gesturechange', gStart);
+    root.addEventListener('gestureend', gEnd);
+    return () => {
+      el.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+      root.removeEventListener('gesturestart', gStart);
+      root.removeEventListener('gesturechange', gStart);
+      root.removeEventListener('gestureend', gEnd);
+    };
+  }, []);
+
   // ── labels ──
   const weekStart = startOfWeek(focus), weekEnd = endOfWeek(focus);
   const title = zoom === 'month' ? format(focus, 'MMMM yyyy')
+    : threeDay ? `${format(focus, 'MMM d')} – ${format(addDays(focus, 2), isSameMonth(focus, addDays(focus, 2)) ? 'd' : 'MMM d')}`
     : zoom === 'week' ? `${format(weekStart, 'MMM d')} – ${format(weekEnd, isSameMonth(weekStart, weekEnd) ? 'd' : 'MMM d')}`
     : format(focus, 'EEEE, MMMM d');
   const viewKey = `${zoom}:${format(range.start, 'yyyy-MM-dd')}`;
-  const weekDays = eachDayOfInterval({ start: weekStart, end: weekEnd });
+  const weekDays = threeDay ? [focus, addDays(focus, 1), addDays(focus, 2)] : eachDayOfInterval({ start: weekStart, end: weekEnd });
 
   return (
-    <div ref={rootRef} data-view="schedule" data-testid="schedule-view" className="sched-root workshop-surface flex h-full w-full flex-col gap-3 p-4 pb-3">
+    <div ref={rootRef} data-view="schedule" data-testid="schedule-view"
+      className={cn('sched-root workshop-surface flex h-full w-full flex-col', phone ? 'is-phone gap-2 p-2' : 'gap-3 p-4')}>
       {/* Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center gap-3">
-        <nav aria-label="Zoom level" className="sched-crumbs font-display flex items-center gap-1 text-[15px]">
+      <div className="sched-toolbar flex shrink-0 flex-wrap items-center gap-2 sm:gap-3">
+        <nav aria-label="Zoom level" className="sched-crumbs font-display hidden items-center gap-1 text-[15px] sm:flex">
           <CalendarDays className="mr-1 h-4 w-4 view-accent" />
           <button className={cn('sched-crumb', zoom === 'month' && 'is-current')} onClick={() => zoomTo('month')} data-testid="crumb-month">{format(focus, 'MMMM yyyy')}</button>
           {zoom !== 'month' && <>
@@ -197,19 +278,26 @@ export function ScheduleView() {
             <span className="sched-crumb is-current">{format(focus, 'EEE d')}</span>
           </>}
         </nav>
-        <span className="text-[12px] text-muted-foreground">{todayCount} due today</span>
-        <div className="ml-auto flex items-center gap-2">
+        <span className="hidden text-[12px] text-muted-foreground sm:inline">{todayCount} due today</span>
+        <div className="sched-toolbar-right flex items-center gap-2 sm:ml-auto">
           <button className="sched-tool font-display" onClick={goToday} title="Today (T)" data-testid="btn-today">Today</button>
           <div className="sched-zoom flex items-center" role="group" aria-label="Zoom">
-            <button className="sched-zoom-step" onClick={() => zoomStep(-1)} disabled={zoom === 'month'} title="Zoom out (−, Esc, Ctrl+wheel)" aria-label="Zoom out"><Minus className="h-3.5 w-3.5" /></button>
+            <button className="sched-zoom-step hidden sm:block" onClick={() => zoomStep(-1)} disabled={zoom === 'month'} title="Zoom out (−, Esc, Ctrl+wheel)" aria-label="Zoom out"><Minus className="h-3.5 w-3.5" /></button>
             {ZOOMS.map((z) => (
               <button key={z} data-testid={`zoom-${z}`} className={cn('sched-zoom-btn font-display', zoom === z && 'is-on')} onClick={() => zoomTo(z)} title={`${z[0].toUpperCase()}${z.slice(1)} (${z[0].toUpperCase()})`}>
                 {zoom === z && <motion.span layoutId="zoom-pill" className="sched-zoom-pill" transition={{ type: 'spring', stiffness: 500, damping: 34 }} />}
-                <span className="relative">{z[0].toUpperCase() + z.slice(1)}</span>
+                <span className="relative">{z === 'week' && phone ? '3 days' : z[0].toUpperCase() + z.slice(1)}</span>
               </button>
             ))}
-            <button className="sched-zoom-step" onClick={() => zoomStep(1)} disabled={zoom === 'day'} title="Zoom in (+, Enter, Ctrl+wheel)" aria-label="Zoom in"><Plus className="h-3.5 w-3.5" /></button>
+            <button className="sched-zoom-step hidden sm:block" onClick={() => zoomStep(1)} disabled={zoom === 'day'} title="Zoom in (+, Enter, Ctrl+wheel)" aria-label="Zoom in"><Plus className="h-3.5 w-3.5" /></button>
           </div>
+          {narrow && (
+            <button className={cn('sched-tool sched-drawer-btn font-display', sheet && 'is-on')} onClick={toggleDrawer} data-testid="btn-drawer"
+              aria-label={`Unscheduled (${looseCount})${overdueCount ? `, ${overdueCount} overdue` : ''}`} title="Unscheduled and Overdue (U)">
+              <Inbox className="h-4 w-4" /><span>{looseCount}</span>
+              {overdueCount > 0 && <span className="sched-badge">{overdueCount}</span>}
+            </button>
+          )}
         </div>
       </div>
 
@@ -229,7 +317,7 @@ export function ScheduleView() {
               </div>
               <button data-drop="flip" data-dir="1" className="sched-flip" onClick={() => page(1)} aria-label="Next" title="Next (PgDn). Hold a card here to flip forward."><ChevronRight className="h-5 w-5" /></button>
             </header>
-            <div ref={bodyRef} className="relative min-h-0 flex-1 overflow-hidden px-3 pb-3">
+            <div ref={bodyRef} className="sched-body relative min-h-0 flex-1 overflow-hidden px-1 pb-1 sm:px-3 sm:pb-3">
               {isLoading && <div className="absolute inset-0 grid place-items-center text-muted-foreground">Unrolling the calendar…</div>}
               <LayoutGroup>
                 <AnimatePresence initial={false} custom={anim}>
@@ -242,40 +330,48 @@ export function ScheduleView() {
                     exit="exit"
                     transition={reduce ? { duration: 0 } : { type: 'spring', stiffness: 260, damping: 30, opacity: { duration: 0.22 } }}
                     style={{ transformOrigin: `${anim.ox}% ${anim.oy}%` }}
-                    className="absolute inset-0 px-3 pb-3"
+                    className="absolute inset-0 px-1 pb-1 sm:px-3 sm:pb-3"
                   >
                     {zoom === 'month' && (
                       <MonthView
-                        anchor={focus} focus={focus} items={items} onOpen={onOpen}
+                        anchor={focus} focus={focus} items={items} onOpen={onOpen} compact={phone} touch={touch}
                         onFocus={(d) => setFocus(d)}
                         onZoomDay={(d, el) => zoomTo('day', d, el)}
                         onZoomWeek={(d, el) => zoomTo('week', isSameWeek(d, focus) ? focus : d, el)}
                       />
                     )}
                     {zoom === 'week' && (
-                      <TimeGrid mode="week" days={weekDays} items={items} focus={focus} onOpen={onOpen} onFocus={setFocus} onZoomDay={(d, el) => zoomTo('day', d, el)} />
+                      <TimeGrid mode="week" compact={phone} days={weekDays} items={items} focus={focus} onOpen={onOpen} onFocus={setFocus} onZoomDay={(d, el) => zoomTo('day', d, el)} />
                     )}
                     {zoom === 'day' && (
-                      <TimeGrid mode="day" days={[focus]} items={items} focus={focus} onOpen={onOpen} onFocus={setFocus} onZoomDay={() => {}} />
+                      <TimeGrid mode="day" compact={phone} days={[focus]} items={items} focus={focus} onOpen={onOpen} onFocus={setFocus} onZoomDay={() => {}} />
                     )}
                   </motion.div>
                 </AnimatePresence>
               </LayoutGroup>
             </div>
           </section>
-          <SidePanel todos={todos} open={panel} onToggle={() => setPanel((p) => !p)} onOpen={(t, r) => onOpen(t, r)} />
+          <SidePanel todos={todos} open={drawerOpen} sheet={narrow} onToggle={toggleDrawer} onClose={() => (narrow ? setSheet(false) : setPanel(false))}
+            onOpen={(t, r) => onOpen(t, r)} />
         </div>
       </DragProvider>
 
-      <div className="flex shrink-0 items-center gap-3 text-[11px] text-muted-foreground">
-        <span><kbd>←→↑↓</kbd> move</span><span><kbd>M</kbd><kbd>W</kbd><kbd>D</kbd> zoom</span><span><kbd>T</kbd> today</span>
-        <span><kbd>Ctrl</kbd>+wheel zoom</span><span><kbd>Ctrl</kbd><kbd>Z</kbd> undo</span><span><kbd>U</kbd> drawer</span>
-        <span className="ml-auto">{format(focus, 'EEE MMM d')} {isSameDay(focus, new Date()) && '· today'}</span>
+      <div className="sched-footer flex shrink-0 items-center gap-3 text-[11px] text-muted-foreground">
+        {touch ? (
+          <span className="truncate">Hold a task to pick it up · swipe to flip · pinch to zoom</span>
+        ) : (
+          <>
+            <span><kbd>←→↑↓</kbd> move</span><span><kbd>M</kbd><kbd>W</kbd><kbd>D</kbd> zoom</span><span><kbd>T</kbd> today</span>
+            <span><kbd>Ctrl</kbd>+wheel zoom</span><span><kbd>Ctrl</kbd><kbd>Z</kbd> undo</span><span><kbd>U</kbd> drawer</span>
+          </>
+        )}
+        <span className="ml-auto shrink-0">{format(focus, 'EEE MMM d')} {isSameDay(focus, new Date()) && '· today'}</span>
       </div>
 
       {pop && (
         <DetailPopover
           state={pop}
+          sheet={phone}
           onClose={() => setPop(null)}
           onComplete={(t) => { handleCheckChange(t); setPop(null); }}
           onClearTime={(t) => { if (t.dueDate) commit(t, dropDate(t.dueDate, new Date(t.dueDate), 'allday')); setPop(null); }}
@@ -290,13 +386,13 @@ export function ScheduleView() {
             key={undo.n}
             role="status"
             data-testid="undo-toast"
-            className="sched-toast fixed bottom-6 left-1/2 z-[75] flex items-center gap-3 px-4 py-2.5"
+            className="sched-toast fixed left-1/2 z-[75] flex max-w-[calc(100vw-16px)] items-center gap-3 px-4 py-2.5"
             initial={reduce ? false : { y: 30, x: '-50%', opacity: 0, rotate: -1 }}
             animate={{ y: 0, x: '-50%', opacity: 1, rotate: 0 }}
             exit={reduce ? { opacity: 0 } : { y: 20, x: '-50%', opacity: 0 }}
             transition={{ type: 'spring', stiffness: 420, damping: 28 }}
           >
-            <span className="max-w-[340px] truncate text-[13px]"><b className="font-semibold">{undo.title}</b> · {undo.msg}</span>
+            <span className="min-w-0 max-w-[340px] truncate text-[13px]"><b className="font-semibold">{undo.title}</b> · {undo.msg}</span>
             <button className="sched-btn sched-btn-primary" onClick={doUndo} data-testid="undo-btn"><Undo2 className="h-3.5 w-3.5" />Undo</button>
             <button className="opacity-60 hover:opacity-100" onClick={() => setUndo(null)} aria-label="Dismiss"><X className="h-4 w-4" /></button>
           </motion.div>
