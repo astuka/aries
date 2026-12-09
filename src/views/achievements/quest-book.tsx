@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { X, ExternalLink, BookMarked, Link2, Unlink, CheckCircle2, RotateCcw, Lock, ArrowLeftRight } from 'lucide-react';
+import { X, ExternalLink, BookMarked, Link2, Unlink, CheckCircle2, RotateCcw, Lock, ArrowLeftRight, Trash2, Factory, Repeat } from 'lucide-react';
 import type { SkillNode, SkillNodeStatus } from '@/lib/types';
 import { NODE_STATUSES } from '@/lib/node-status';
 import { useLinkedNotes } from '@/hooks/use-note-links';
@@ -10,6 +10,10 @@ import { QuestTileArt } from './quest-tile';
 import { MapSheet } from '../skills/MapSheet';
 import { STATE_STYLE, defaultShape, defaultSize, isComplete, stateInk, type Chapter, type QuestModel, type Shape, type Size } from './model';
 
+const KIND_LABEL: Record<SkillNode['type'], string> = {
+  task: 'Quest', skill: 'Chapter hub', goal: 'Final goal', routine: 'Routine', habit: 'Habit',
+};
+
 const STATUS_LABEL: Record<SkillNodeStatus, string> = {
   in_progress: 'In progress', blocked: 'Blocked', too_vague: 'Too vague', on_hold: 'On hold',
   continuous: 'Continuous', complete: 'Complete', draft: 'Draft',
@@ -17,7 +21,12 @@ const STATUS_LABEL: Record<SkillNodeStatus, string> = {
 
 export function QuestBook({
   node, nodes, model, chapters, editMode, onClose, onJump, onUpdate, onStatus, onComplete, onReopen, onUnlink, onFlip, sheet,
+  onDelete, onToFactory,
 }: {
+  /** Edit mode: archive the quest (the caller confirms and offers undo). Absent for the goal. */
+  onDelete?: () => void;
+  /** Routines: make it a machine on the Factory floor (it leaves this map). */
+  onToFactory?: () => void;
   /** Phones / iPad portrait: a draggable bottom sheet instead of the right-hand page. */
   sheet?: boolean;
   node: SkillNode;
@@ -43,6 +52,7 @@ export function QuestBook({
   const [url, setUrl] = useState(node.url ?? '');
   useEffect(() => { setTitle(node.label); setDesc(node.questDescription ?? ''); setUrl(node.url ?? ''); }, [node.id, node.label, node.questDescription, node.url]);
   const done = isComplete(node);
+  const recurring = node.type === 'routine' || node.type === 'habit';
   const openPre = pre.filter((id) => nodes[id] && !isComplete(nodes[id]));
   const shape = defaultShape(node, pre.length);
   const size = defaultSize(node, pre.length);
@@ -53,8 +63,8 @@ export function QuestBook({
         <div className="shrink-0 pt-1"><QuestTileArt node={node} state={state} shape={shape} size="md" /></div>
         <div className="min-w-0 flex-1">
           <div className="text-[11px] uppercase tracking-widest opacity-60">
-            {node.type === 'task' ? 'Quest' : node.type === 'skill' ? 'Chapter hub' : 'Final goal'}
-            {chapterTitle && node.type === 'task' ? ` · ${chapterTitle}` : ''}
+            {KIND_LABEL[node.type]}
+            {chapterTitle && node.type !== 'skill' && node.type !== 'goal' ? ` · ${chapterTitle}` : ''}
           </div>
           <input
             className={`font-display mt-0.5 w-full rounded px-1 leading-tight ${sheet ? 'text-lg' : 'text-xl'} !bg-transparent !border-transparent hover:!border-[hsl(var(--paper-edge))] focus:!bg-white/50`}
@@ -173,7 +183,7 @@ export function QuestBook({
                 <Chip key={s} on={size === s} onClick={() => onUpdate({ questSize: s })}>{s === 'sm' ? 'small' : s === 'md' ? 'medium' : 'large'}</Chip>
               ))}
             </div>
-            {node.type === 'task' && (
+            {node.type !== 'skill' && node.type !== 'goal' && (
               <label className="flex items-center gap-2 text-xs">
                 <span className="w-10 opacity-70">Chapter</span>
                 <select
@@ -189,10 +199,18 @@ export function QuestBook({
         )}
       </div>
 
-      <div className="border-t border-[hsl(var(--paper-edge))] p-3">
+      <div className="space-y-2 border-t border-[hsl(var(--paper-edge))] p-3">
         {done ? (
           <button onClick={onReopen} className="tactile flex w-full items-center justify-center gap-2 rounded-md border border-[hsl(var(--paper-edge))] py-2 text-sm">
-            <RotateCcw className="h-4 w-4" /> Reopen quest
+            <RotateCcw className="h-4 w-4" /> {recurring ? 'Uncheck for this round' : 'Reopen quest'}
+          </button>
+        ) : recurring ? (
+          <button
+            onClick={onComplete}
+            className="tactile font-display flex w-full items-center justify-center gap-2 rounded-md py-2.5 text-base text-[#1d1509]"
+            style={{ background: 'linear-gradient(180deg,#c9b8f2,#8f78d6)', boxShadow: '0 2px 0 #5b4a9a, 0 6px 14px rgba(60,40,120,.3)' }}
+          >
+            <Repeat className="h-4 w-4" /> Check off this round
           </button>
         ) : (
           <button
@@ -204,8 +222,26 @@ export function QuestBook({
             Complete quest
           </button>
         )}
-        {!done && openPre.length > 0 && (
-          <p className="mt-1.5 text-center text-[11px] opacity-60">{openPre.length} prerequisite{openPre.length > 1 ? 's' : ''} still open (you can still complete it).</p>
+        {!done && !recurring && openPre.length > 0 && (
+          <p className="text-center text-[11px] opacity-60">{openPre.length} prerequisite{openPre.length > 1 ? 's' : ''} still open (you can still complete it).</p>
+        )}
+        {((onToFactory && node.type === 'routine') || (editMode && onDelete)) && (
+          <div className={`grid gap-2 ${onToFactory && node.type === 'routine' && editMode && onDelete ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {editMode && onDelete && (
+              <button
+                onClick={onDelete}
+                data-testid="delete-quest"
+                className="tactile flex min-h-10 items-center justify-center gap-1.5 rounded-md border-2 border-[#b3261e] bg-[#b3261e]/10 px-2 py-1.5 text-sm font-semibold text-[#9c1f18] hover:bg-[#b3261e] hover:text-white"
+              >
+                <Trash2 className="h-4 w-4 shrink-0" /> Delete {node.type === 'skill' ? 'chapter hub' : node.type === 'routine' ? 'routine' : 'quest'}
+              </button>
+            )}
+            {onToFactory && node.type === 'routine' && (
+              <button onClick={onToFactory} className="tactile flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-[hsl(var(--paper-edge))] px-2 py-1.5 text-sm" title="Make it a machine on the Factory floor (it leaves this map; status and streak stay)">
+                <Factory className="h-4 w-4 shrink-0" /> {editMode && onDelete ? 'To the Factory' : 'Put on the Factory floor'}
+              </button>
+            )}
+          </div>
         )}
       </div>
   </>);

@@ -4,7 +4,7 @@ import {
   Dumbbell, Feather, Flag, FlaskConical, Flame, Gamepad2, Gem, Gift, Globe, GraduationCap, Hammer, Heart,
   Home, KeyRound, Languages, Leaf, Lightbulb, Map, Megaphone, Mountain, Music, Palette, PawPrint, Pickaxe,
   Plane, Rocket, ScrollText, Shield, Ship, Sparkles, Sprout, Star, Sword, Target, Telescope, Tent, Trophy,
-  Users, Wand2, Wrench, Baby, Briefcase, Code2, Film, Shirt, Cpu, Library, PenTool,
+  Users, Wand2, Wrench, Baby, Briefcase, Code2, Film, Shirt, Cpu, Library, PenTool, Repeat, Sun, Coffee,
   type LucideIcon,
 } from 'lucide-react';
 import type { SkillNode } from '@/lib/types';
@@ -19,11 +19,13 @@ export const QUEST_ICONS: Record<string, LucideIcon> = {
   megaphone: Megaphone, heart: Heart, users: Users, baby: Baby, paw: PawPrint, home: Home, gift: Gift,
   coins: Coins, banknote: Banknote, card: CreditCard, briefcase: Briefcase, dumbbell: Dumbbell,
   leaf: Leaf, sprout: Sprout, mountain: Mountain, tent: Tent, telescope: Telescope, plane: Plane,
-  ship: Ship, anchor: Anchor, shirt: Shirt,
+  ship: Ship, anchor: Anchor, shirt: Shirt, repeat: Repeat, sun: Sun, coffee: Coffee,
 };
 
 // Keyword guesses so imported Miro nodes get a fitting icon before anyone picks one.
 const GUESSES: Array<[RegExp, string]> = [
+  [/wake up|morning|sunrise/i, 'sun'],
+  [/coffee|tea\b|kettle/i, 'coffee'],
   [/wedding|proposal|honeymoon|love|partner/i, 'heart'],
   [/child|baby|family/i, 'users'],
   [/\bdog\b|\bcat\b|pet/i, 'paw'],
@@ -57,7 +59,7 @@ const GUESSES: Array<[RegExp, string]> = [
 export function guessIcon(node: Pick<SkillNode, 'type' | 'label'>): string {
   if (node.type === 'goal') return 'crown';
   for (const [re, key] of GUESSES) if (re.test(node.label)) return key;
-  return node.type === 'skill' ? 'compass' : 'scroll';
+  return node.type === 'skill' ? 'compass' : node.type === 'routine' || node.type === 'habit' ? 'repeat' : 'scroll';
 }
 
 export function questIconKey(node: Pick<SkillNode, 'type' | 'label' | 'questIcon'>): string {

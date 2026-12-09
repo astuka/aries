@@ -19,6 +19,7 @@ import type {
   SkillNodeCompact,
 } from '@/lib/types';
 import { getDb, subscribeToChanges } from '@/lib/database';
+import { supabase } from '@/lib/supabase';
 import { useUser } from '@/hooks/use-user';
 import { useToast } from '@/hooks/use-toast';
 
@@ -60,7 +61,13 @@ interface SkillTreeContextType {
   /** Functional edit of the node map against the LATEST state (safe to call several times per tick). */
   mutateNodes: (fn: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>, options?: { debounce?: boolean }) => void;
   pullLever: (leverId: string, choice: string | null) => void;
+  /** Soft delete (like the agent's archive_node): removes the node + its edges and keeps a copy in
+   *  skill_tree_archive. Resolves with what restoreArchivedNode needs for an undo. */
+  archiveNode: (id: string) => Promise<ArchivedNode | null>;
+  restoreArchivedNode: (a: ArchivedNode) => void;
 }
+
+export type ArchivedNode = { node: SkillNode; edges: SkillEdge[]; archiveId: string | null };
 
 const SkillTreeContext = createContext<SkillTreeContextType | undefined>(undefined);
 
@@ -445,6 +452,54 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
     setData(newData);
     saveToDB(newData);
   }, [data, saveToDB]);
+
+  const archiveNode = useCallback(async (id: string): Promise<ArchivedNode | null> => {
+    const cur = dataRef.current;
+    const node = cur.nodes[id];
+    if (!node || node.type === 'goal') return null;
+    const edges = Object.values(cur.edges).filter(e => e.source === id || e.target === id);
+    const nodes = { ...cur.nodes };
+    delete nodes[id];
+    // belts / quest dependencies pointing at it would dangle
+    for (const n of Object.values(nodes)) {
+      if (n.factoryOut?.some(b => b.to === id)) nodes[n.id] = { ...nodes[n.id], factoryOut: n.factoryOut.filter(b => b.to !== id) };
+      if (n.questRequires?.includes(id)) nodes[n.id] = { ...nodes[n.id], questRequires: n.questRequires.filter(r => r !== id) };
+    }
+    const newEdges = { ...cur.edges };
+    for (const e of edges) delete newEdges[e.id];
+    const newData = { ...cur, nodes, edges: newEdges };
+    dataRef.current = newData;
+    setData(newData);
+    saveToDB(newData);
+    let archiveId: string | null = null;
+    try {
+      const { data: row, error } = await supabase.from('skill_tree_archive')
+        .insert({ node_id: id, label: node.label, node, edges, archived_by: 'app' }).select('id').single();
+      if (error) throw error;
+      archiveId = (row as { id: string }).id;
+    } catch (err) {
+      console.error('archive copy failed (undo still works this session):', err);
+    }
+    return { node, edges, archiveId };
+  }, [saveToDB]);
+
+  const restoreArchivedNode = useCallback((a: ArchivedNode) => {
+    const cur = dataRef.current;
+    if (cur.nodes[a.node.id]) return;
+    const edges = { ...cur.edges };
+    for (const e of a.edges) {
+      const other = e.source === a.node.id ? e.target : e.source;
+      if (cur.nodes[other]) edges[e.id] = e;
+    }
+    const newData = { ...cur, nodes: { ...cur.nodes, [a.node.id]: a.node }, edges };
+    dataRef.current = newData;
+    setData(newData);
+    saveToDB(newData);
+    if (a.archiveId) {
+      void supabase.from('skill_tree_archive').update({ restored_at: new Date().toISOString() }).eq('id', a.archiveId)
+        .then(({ error }) => { if (error) console.error('mark archive restored failed:', error); });
+    }
+  }, [saveToDB]);
 
   const getIncomingEdges = useCallback((nodeId: string) => {
     return Object.values(data.edges).filter(e => e.target === nodeId);
@@ -1097,6 +1152,8 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
         potentialDamage,
         mutateNodes,
         pullLever,
+        archiveNode,
+        restoreArchivedNode,
       }}
     >
       {children}

@@ -28,7 +28,10 @@ export function useQuestOps() {
 
   /** Complete a quest. Tasks go through toggleNodeCheck (health reward, skill/goal auto-complete). */
   const complete = useCallback((n: SkillNode) => {
-    if (n.type === 'task' || n.type === 'routine') {
+    if (n.type === 'routine' || n.type === 'habit') {
+      // recurring: check it off for this round only (a 'complete' status would park it for good)
+      run((a) => { if (!a.nodes[n.id]?.checked) a.toggleNodeCheck(n.id); });
+    } else if (n.type === 'task') {
       run(
         (a) => { if (!a.nodes[n.id]?.checked) a.toggleNodeCheck(n.id); },
         (a) => a.updateNode(n.id, { status: 'complete' }),
@@ -45,11 +48,16 @@ export function useQuestOps() {
       (a) => {
         const cur = a.nodes[n.id];
         if (!cur?.checked) return;
-        if (cur.type === 'task') a.toggleNodeCheck(n.id); else a.updateNode(n.id, { checked: false });
+        if (cur.type === 'task' || cur.type === 'routine' || cur.type === 'habit') a.toggleNodeCheck(n.id); else a.updateNode(n.id, { checked: false });
       },
       (a) => a.updateNode(n.id, { status }),
     );
   }, [complete, run]);
 
-  return { api, run, complete, setStatus };
+  /** Uncheck a routine/habit for this round (keeps its status). */
+  const uncheck = useCallback((n: SkillNode) => {
+    run((a) => { if (a.nodes[n.id]?.checked) a.toggleNodeCheck(n.id); });
+  }, [run]);
+
+  return { api, run, complete, setStatus, uncheck };
 }
