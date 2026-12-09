@@ -6,7 +6,8 @@ import { useTodos } from '@/hooks/use-todos';
 import { useUser } from '@/hooks/use-user';
 import { useSkillTree } from '@/hooks/use-skill-tree';
 import { navigate } from '@/lib/app-nav';
-import { buildDecks, suitFor, type DeckCard } from './model';
+import { buildDecks, buildPiles, suitFor, type DeckCard } from './model';
+import { useDeckConfig } from './deck-config';
 import { Table, type TableHandle } from './table';
 import { ListMode } from './list-mode';
 import { AddCard } from './add-card';
@@ -35,6 +36,9 @@ export function DeckView() {
   const habits = useMemo(() => Object.values(nodes).filter((n) => n.type === 'habit' && n.status !== 'complete'), [nodes]);
   const decks = useMemo(() => buildDecks(todos, contexts, user.generalContextOrder ?? 0, habits, resetCount),
     [todos, contexts, user.generalContextOrder, habits, resetCount]);
+  const { config } = useDeckConfig();
+  const piles = useMemo(() => buildPiles(decks, config), [decks, config]);
+  const listDecks = useMemo(() => piles.map((p) => ({ name: p.label, cards: p.cards })).filter((d) => d.cards.length), [piles]);
   const datedOpen = useMemo(() => todos.filter((t) => t.dueDate && !t.completed).length, [todos]);
   const cardCount = decks.reduce((n, d) => n + d.cards.length, 0);
 
@@ -72,10 +76,10 @@ export function DeckView() {
   return (
     <div data-view="deck" className="deck-root relative h-full w-full overflow-clip">
       {mode === 'table' ? (
-        <Table key={`aries.deck.v1.${user.id || 'anon'}`} ref={tableRef} decks={decks} storageKey={`aries.deck.v1.${user.id || 'anon'}`}
+        <Table key={`aries.deck.v1.${user.id || 'anon'}`} ref={tableRef} piles={piles} storageKey={`aries.deck.v1.${user.id || 'anon'}`}
           ready={!isLoading} highlight={highlight} onAddCard={() => setWriting({ deck: tableRef.current?.focusDeck() })} />
       ) : (
-        <div className="deck-felt absolute inset-0"><ListMode decks={decks} query={query} topPad={phone && searchRow ? 124 : 80} /></div>
+        <div className="deck-felt absolute inset-0"><ListMode decks={listDecks} query={query} topPad={phone && searchRow ? 124 : 80} /></div>
       )}
 
       {/* Top rail */}

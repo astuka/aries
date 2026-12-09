@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import type { Todo, Context, SkillNode } from '@/lib/types';
 import { isRepeatable } from '@/lib/recurrence';
+import { FUN, pileIdFor, type DeckConfig } from './deck-config';
 
 export const CARD_W = 128;
 export const CARD_H = 180;
@@ -77,6 +78,48 @@ export function buildDecks(todos: Todo[], contexts: Context[], generalOrder: num
   return decks;
 }
 
+// ---------- piles (merged decks) ----------
+/** A pile on the table: one or more context decks stacked together (view-only; todos keep their context). */
+export type Pile = {
+  id: string;
+  label: string;
+  /** Member decks (context names), primary first. A card moved onto this pile takes the primary context. */
+  contexts: string[];
+  special?: 'fun';
+  cards: DeckCard[];
+};
+
+const lc = (s: string) => s.toLowerCase();
+
+/** Group context decks into piles by the user's deck config. Pile order follows each pile's primary deck. */
+export function buildPiles(decks: Deck[], config: DeckConfig): Pile[] {
+  const byName = new Map(decks.map((d) => [lc(d.name), d]));
+  const claimed = new Set<string>();
+  const piles: Pile[] = [];
+  const rank = new Map(decks.map((d, i) => [lc(d.name), i]));
+  for (const pc of config.piles) {
+    const members = pc.contexts.filter((c) => byName.has(lc(c)));
+    pc.contexts.forEach((c) => claimed.add(lc(c)));
+    if (pc.special !== 'fun' && members.length === 0) continue;
+    const cards = members.flatMap((c) => byName.get(lc(c))!.cards);
+    // Contexts listed in the config but with no cards yet still show in the pile menu (so they can be split out).
+    piles.push({ id: pc.id, label: pc.special === 'fun' ? FUN : (members[0] && byName.get(lc(members[0]))!.name) || pc.label, contexts: pc.contexts, special: pc.special, cards: sortCards(cards) });
+  }
+  for (const d of decks) {
+    if (claimed.has(lc(d.name))) continue;
+    piles.push({ id: pileIdFor(d.name), label: d.name, contexts: [d.name], cards: d.cards });
+  }
+  const weight = (p: Pile) => {
+    const ranks = p.contexts.map((c) => rank.get(lc(c))).filter((n): n is number => n != null);
+    return p.special === 'fun' ? (rank.get(lc(FUN)) ?? 5000) : ranks.length ? Math.min(...ranks) : 9999;
+  };
+  return piles.sort((a, b) => weight(a) - weight(b));
+}
+
+function sortCards(cards: DeckCard[]) {
+  return [...cards].sort((a, b) => (PRIORITY_RANK[a.priority ?? ''] ?? 3) - (PRIORITY_RANK[b.priority ?? ''] ?? 3) || a.title.localeCompare(b.title));
+}
+
 // ---------- suits ----------
 const KNOWN: Record<string, { icon: LucideIcon; hue: number }> = {
   Home: { icon: Home, hue: 14 },
@@ -100,11 +143,12 @@ export function suitFor(deck: string): { icon: LucideIcon; hue: number; sat: num
 }
 
 // ---------- persisted table layout ----------
-export type Spot = { x: number; y: number; z: number; r: number };
+/** A card lying on the felt. `down` = face down (flip with F / the flip button). */
+export type Spot = { x: number; y: number; z: number; r: number; down?: boolean };
 export type TableState = {
   table: Record<string, Spot>; // card id -> center position on the felt
   hand: string[];
-  order: Record<string, string[]>; // deck -> card ids, top first
+  order: Record<string, string[]>; // pile id -> card ids, top first
   dice: Record<string, { x: number; y: number; value: number }>;
   activeDeck?: string;
 };
