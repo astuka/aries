@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils';
 import { HOUR_PX, TOKEN_MIN, dayKey, itemsOn, layoutLanes, type Item } from './lib';
 import { EventToken } from './token';
 import { targetKey, useDrag } from './drag';
+import { useDoubleActivate } from './dbl';
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const hourLabel = (h: number) => (h === 0 ? '' : format(new Date(2000, 0, 1, h), 'h a'));
@@ -27,6 +28,8 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen,
   const hot = targetKey(target);
   const scroller = useRef<HTMLDivElement>(null);
   const now = useNow();
+  // Week: click a day (header or column) to select it, double-click / double-tap to open it.
+  const dblDay = useDoubleActivate((el, d: Date) => { if (mode === 'week') onZoomDay(d, el); });
 
   // Open on the morning (or an hour before now when today is visible).
   useEffect(() => {
@@ -71,9 +74,10 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen,
               key={dayKey(d)}
               data-testid={`dayhead-${dayKey(d)}`}
               disabled={mode === 'day'}
-              onClick={(e) => onZoomDay(d, e.currentTarget)}
+              onClick={() => onFocus(d)}
+              {...dblDay(`h:${dayKey(d)}`, d)}
               className={cn('sched-dayhead flex items-baseline justify-center gap-1.5', isToday(d) && 'sched-dayhead-today', isSameDay(d, focus) && mode === 'week' && 'sched-dayhead-focus')}
-              title={mode === 'week' ? format(d, "'Open' EEEE") : undefined}
+              title={mode === 'week' ? format(d, "'Double-click to open' EEEE") : undefined}
             >
               <span className="font-display text-[13px] tracking-wider opacity-80">{format(d, mode === 'day' && !compact ? 'EEEE' : 'EEE')}</span>
               <motion.span layoutId={`daynum-${dayKey(d)}`} className={cn('font-display leading-none', compact ? 'text-[19px]' : 'text-[22px]')}>{format(d, 'd')}</motion.span>
@@ -96,6 +100,7 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen,
                 data-date={dayKey(d)}
                 data-testid={`allday-${dayKey(d)}`}
                 onClick={() => onFocus(d)}
+                {...dblDay(`a:${dayKey(d)}`, d)}
                 className={cn('sched-strip flex max-h-[84px] min-h-[30px] flex-col gap-[3px] overflow-y-auto p-[3px]', hot === `allday:${dayKey(d)}` && 'sched-tile-hot')}
               >
                 {allDay(d).map((it) => <EventToken key={it.key} item={it} variant="chip" onOpen={onOpen} />)}
@@ -126,6 +131,7 @@ export function TimeGrid({ days, items, focus, mode, onFocus, onZoomDay, onOpen,
                   data-date={k}
                   data-testid={`col-${k}`}
                   onClick={() => onFocus(d)}
+                  {...dblDay(`c:${k}`, d)}
                   className={cn('sched-col relative', isToday(d) && 'sched-col-today', hot === `col:${k}` && 'sched-col-hot')}
                   style={{ backgroundSize: `100% ${HOUR_PX}px` }}
                 >

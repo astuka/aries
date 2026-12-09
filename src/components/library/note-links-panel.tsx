@@ -7,7 +7,7 @@ import { useTodos } from '@/hooks/use-todos';
 import { useSkillTree } from '@/hooks/use-skill-tree';
 import { useToast } from '@/hooks/use-toast';
 import { addLink, removeLink, searchLibrary, type LibraryHit, type LinkTarget } from '@/lib/library';
-import { navigate, openNote } from '@/lib/app-nav';
+import { noteLink, viewLink } from '@/lib/app-nav';
 
 const ICON = { todo: CheckSquare, node: GitBranch, note: FileText, url: ExternalLink } as const;
 
@@ -33,11 +33,12 @@ export function NoteLinksPanel({ noteId }: { noteId: string }) {
     if (t === 'note') return links.find((l) => l.note_id === id)?.note?.title ?? notes.find((n) => n.id === id)?.title ?? 'note';
     return id;
   };
-  const go = (t: LinkTarget, id: string) => {
-    if (t === 'todo') navigate('tasks', { todo: id });
-    else if (t === 'node') navigate('tree', { node: id });
-    else if (t === 'note') openNote(id);
-    else window.open(id, '_blank', 'noopener,noreferrer');
+  // Real links: plain click navigates in-app, middle/Ctrl+click or "Open in new tab" opens a browser tab.
+  const linkTo = (t: LinkTarget, id: string) => {
+    if (t === 'todo') return viewLink('tasks', { todo: id });
+    if (t === 'node') return viewLink('tree', { node: id });
+    if (t === 'note') return noteLink(id);
+    return { href: id, target: '_blank', rel: 'noopener noreferrer' };
   };
 
   const options = useMemo(() => {
@@ -89,9 +90,9 @@ export function NoteLinksPanel({ noteId }: { noteId: string }) {
           return (
             <li key={l.id} className="group flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
               <Icon className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--paper-ink)/0.5)]" />
-              <button type="button" onClick={() => go(l.target_type, l.target_id)} className="truncate text-left text-[hsl(352_44%_34%)] hover:underline">
+              <a {...linkTo(l.target_type, l.target_id)} className="truncate text-left text-[hsl(352_44%_34%)] hover:underline">
                 {label(l.target_type, l.target_id)}
-              </button>
+              </a>
               <button type="button" aria-label="Remove link" onClick={async () => { await removeLink(l.id); reload(); }}
                 className="ml-auto p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:p-2.5 [@media(hover:none)]:opacity-100"><X className="h-3.5 w-3.5 text-[hsl(var(--paper-ink)/0.5)] hover:text-red-700" /></button>
             </li>
@@ -105,7 +106,7 @@ export function NoteLinksPanel({ noteId }: { noteId: string }) {
             {incoming.map((l) => (
               <li key={l.id} className="flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
                 <FileText className="h-3.5 w-3.5 shrink-0 text-[hsl(var(--paper-ink)/0.5)]" />
-                <button type="button" onClick={() => openNote(l.note_id)} className="truncate text-left text-[hsl(352_44%_34%)] hover:underline">{l.note!.title}</button>
+                <a {...noteLink(l.note_id)} className="truncate text-left text-[hsl(352_44%_34%)] hover:underline">{l.note!.title}</a>
               </li>
             ))}
           </ul>

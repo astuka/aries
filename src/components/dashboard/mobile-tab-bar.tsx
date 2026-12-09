@@ -4,7 +4,9 @@
 import { useEffect, useState } from 'react';
 import { MoreHorizontal, Search, Inbox, Eraser, History, Bug, KeyRound, LogOut, ChevronRight, Network, ListTodo } from 'lucide-react';
 import { motion } from 'motion/react';
-import { NAV_EVENT, navigate, readView, type AppView } from '@/lib/app-nav';
+import { NAV_EVENT, readView, viewLink, type AppView } from '@/lib/app-nav';
+import { SkillTimerSheetRow, useRunningTimer } from './skill-timer-badge';
+import { fmtShort } from '@/lib/skill-timer';
 import { VIEWS } from '@/lib/views';
 import { cn } from '@/lib/utils';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -51,7 +53,9 @@ export function MobileTabBar() {
 
   // open a dialog after the sheet has closed, so focus/scroll-lock hand over cleanly
   const openDialog = (k: Exclude<DialogKey, null>) => { setMoreOpen(false); setTimeout(() => setDialog(k), 180); };
-  const go = (id: AppView) => { setMoreOpen(false); navigate(id); };
+  // A view row/tab as a real link: plain tap navigates in-app, middle/Ctrl+click or long-press "Open in New Tab" opens a tab.
+  const link = (id: AppView) => viewLink(id, {}, () => setMoreOpen(false));
+  const timer = useRunningTimer();
 
   const addFromInbox = (name: string, cat: SkillNodeType, url?: string | null) => {
     const id = addNode(cat, 0, 0, name);
@@ -69,7 +73,7 @@ export function MobileTabBar() {
         <div className="mx-auto flex h-[58px] max-w-xl items-stretch">
           {PHONE_TABS.map(id => {
             const v = VIEWS.find(x => x.id === id)!;
-            return <TabButton key={id} id={id} label={v.label} Icon={v.icon} on={active === id} onClick={() => navigate(id)} />;
+            return <TabButton key={id} id={id} label={v.label} Icon={v.icon} on={active === id} link={viewLink(id)} />;
           })}
           <TabButton
             id={moreView?.id ?? 'more'}
@@ -78,6 +82,7 @@ export function MobileTabBar() {
             on={inMore || moreOpen}
             onClick={() => setMoreOpen(true)}
             badge={inboxItems.length > 0 && !inMore ? inboxItems.length : undefined}
+            timer={timer && active !== 'skills' ? fmtShort(timer.ms) : undefined}
           />
         </div>
       </nav>
@@ -90,6 +95,8 @@ export function MobileTabBar() {
             <SheetDescription className="sr-only">Other views, search, inbox and your profile</SheetDescription>
           </SheetHeader>
 
+          <SkillTimerSheetRow onNavigate={() => setMoreOpen(false)} />
+
           <div className="grid grid-cols-2 gap-2">
             <QuickButton icon={<Search className="h-5 w-5" />} label="Search" onClick={() => openDialog('search')} />
             <QuickButton icon={<Inbox className="h-5 w-5" />} label="Inbox" count={inboxItems.length} onClick={() => openDialog('inbox')} />
@@ -100,11 +107,10 @@ export function MobileTabBar() {
               const Icon = v.icon;
               const on = active === v.id;
               return (
-                <button
+                <a
                   key={v.id}
-                  type="button"
                   data-view={v.id}
-                  onClick={() => go(v.id)}
+                  {...link(v.id)}
                   aria-current={on ? 'page' : undefined}
                   className="relative flex min-h-[56px] w-full items-center gap-3 border-b border-black/40 px-4 text-left last:border-b-0 active:bg-white/5"
                 >
@@ -115,7 +121,7 @@ export function MobileTabBar() {
                     <span className="block truncate text-xs text-muted-foreground">{v.hint}</span>
                   </span>
                   <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                </button>
+                </a>
               );
             })}
           </div>
@@ -128,12 +134,12 @@ export function MobileTabBar() {
           <ProfileBlock onOpen={openDialog} />
 
           <div className="flex gap-2 text-sm">
-            <button type="button" onClick={() => go('tree')} className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border border-black/50 text-muted-foreground active:bg-white/5">
+            <a {...link('tree')} className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border border-black/50 text-muted-foreground active:bg-white/5">
               <Network className="h-4 w-4" />Old tree
-            </button>
-            <button type="button" onClick={() => go('tasks')} className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border border-black/50 text-muted-foreground active:bg-white/5">
+            </a>
+            <a {...link('tasks')} className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border border-black/50 text-muted-foreground active:bg-white/5">
               <ListTodo className="h-4 w-4" />Old task list
-            </button>
+            </a>
           </div>
         </SheetContent>
       </Sheet>
@@ -147,15 +153,17 @@ export function MobileTabBar() {
   );
 }
 
-function TabButton({ id, label, Icon, on, onClick, badge }: {
-  id: string; label: string; Icon: React.ComponentType<{ className?: string }>; on: boolean; onClick: () => void; badge?: number;
+function TabButton({ id, label, Icon, on, onClick, link, badge, timer }: {
+  id: string; label: string; Icon: React.ComponentType<{ className?: string }>; on: boolean; badge?: number; timer?: string;
+  onClick?: () => void; link?: ReturnType<typeof viewLink>;
 }) {
+  // View tabs are <a href> (new-tab friendly); "More" opens a sheet, so it stays a button.
+  const Tag = (link ? 'a' : 'button') as 'a';
   return (
-    <button
-      type="button"
+    <Tag
+      {...(link ?? { type: 'button', onClick } as Record<string, unknown>)}
       data-view={id}
       data-tab={id}
-      onClick={onClick}
       aria-current={on ? 'page' : undefined}
       className={cn(
         'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 pt-1 transition-colors active:scale-95',
@@ -175,9 +183,13 @@ function TabButton({ id, label, Icon, on, onClick, badge }: {
         {badge !== undefined && (
           <span className="absolute -right-0.5 -top-0.5 min-w-[17px] rounded-full bg-primary px-1 text-center text-[10px] font-bold leading-[17px] text-primary-foreground">{badge > 99 ? '99+' : badge}</span>
         )}
+        {timer !== undefined && (
+          <span data-view="skills" data-testid="tab-timer" aria-label={`Practice timer running: ${timer}`}
+            className="absolute -left-2 -top-1 rounded-full bg-[hsl(var(--view-accent))] px-1 text-[9.5px] font-bold leading-[15px] tabular-nums text-[oklch(0.15_0.02_285)] shadow-[0_0_8px_hsl(var(--view-accent)/0.8)]">{timer}</span>
+        )}
       </span>
       <span className="max-w-full truncate px-0.5 font-display text-[11px] leading-none tracking-wide">{label}</span>
-    </button>
+    </Tag>
   );
 }
 

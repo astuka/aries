@@ -5,13 +5,16 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Pencil, Settings2, List, Sparkles, Link2, MousePointer2, Plus, HelpCircle, Hexagon } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { currentParam } from '@/lib/app-nav';
-import { computeTree, mergeParams, overall, nodeColour, sharpnessLabel, fmtAgo, type ComputedNode, type SkillEvent, type SkillParams, type SkillTrack } from '@/lib/skills';
+import { INTENSITY_LABELS, computeTree, mergeParams, overall, nodeColour, sharpnessLabel, fmtAgo, type ComputedNode, type SkillEvent, type SkillParams, type SkillTrack } from '@/lib/skills';
 import * as api from './api';
 import { Constellation, type Burst } from './Constellation';
 import { DetailCard } from './DetailCard';
 import { SettingsPanel } from './SettingsPanel';
 import { plantStarter } from './starter';
 import { bottomCalc, useFormFactor } from './mobile';
+import { TimerPill, LongSessionDialog } from './TimerControls';
+import { LONG_SESSION_MIN, MAX_SESSION_MIN, clearTimer, elapsedMs, getTimer, restoreTimer, sessionMinutes, startTimer, useSkillTimer, type SkillTimer } from '@/lib/skill-timer';
+import { Play, Square } from 'lucide-react';
 
 type Data = { tracks: api.Row<SkillTrack>[]; events: api.Row<SkillEvent>[]; links: api.SkillLink[]; params: Partial<SkillParams> };
 
@@ -87,6 +90,8 @@ export function SkillTreeView() {
   const nodes = useMemo(() => (data ? computeTree(data.tracks, data.events, { params, now }) : {}), [data, params, now]);
   const core = useMemo(() => { const o = overall(nodes, params); return { hours: o.hours, days: o.practiceDays, levels: o.levelSum }; }, [nodes, params]);
   const sel = selected ? nodes[selected] : undefined;
+  const timer = useSkillTimer();
+  const [longStop, setLongStop] = useState<{ t: SkillTimer; minutes: number } | null>(null);
 
   // Celebrate level-ups for the node and its ancestors after a write.
   const celebrate = useCallback((before: Record<string, ComputedNode>, after: Record<string, ComputedNode>, id: string) => {
@@ -107,6 +112,31 @@ export function SkillTreeView() {
       if (id) celebrate(before, computeTree(fresh.tracks, fresh.events, { params: mergeParams(fresh.params), now: t }), id);
     } catch (e) { toast({ variant: 'destructive', title: 'Skill tree', description: String(e instanceof Error ? e.message : e) }); }
   }, [nodes, celebrate, toast]);
+
+  // ── practice timer: Stop logs elapsed minutes at the chosen attention level; Cancel discards ──
+  const logTimer = useCallback((t: SkillTimer, minutes: number) => {
+    clearTimer(); // first, so a double tap can't log twice
+    const m = Math.max(1, Math.min(MAX_SESSION_MIN, Math.round(minutes)));
+    void mutate(t.skillId, async () => {
+      try { await api.addEvent({ skill_id: t.skillId, kind: 'practice', minutes: m, intensity: t.intensity, note: t.note.trim() || null }); }
+      catch (e) { restoreTimer(t); throw e; }
+      toast({ title: `Logged ${m} min of ${t.skillName}`, description: `${INTENSITY_LABELS[t.intensity - 1]} attention` });
+    });
+  }, [mutate, toast]);
+  const stopTimer = useCallback(() => {
+    const t = getTimer(); if (!t) return;
+    const minutes = sessionMinutes(t);
+    if (elapsedMs(t) < 30_000) { clearTimer(); toast({ title: 'Timer stopped', description: 'Under 30 seconds, so nothing was logged.' }); return; }
+    if (minutes > LONG_SESSION_MIN) { setLongStop({ t, minutes }); return; }
+    logTimer(t, minutes);
+  }, [logTimer, toast]);
+  const cancelTimer = useCallback(() => {
+    const t = getTimer(); if (!t) return;
+    const m = sessionMinutes(t);
+    if (m >= 2 && !confirm(`Cancel the ${t.skillName} timer? ${m} min will be discarded, no XP.`)) return;
+    clearTimer();
+    toast({ title: 'Timer cancelled', description: 'No XP added.' });
+  }, [toast]);
 
   const select = useCallback((id: string | null) => {
     setSelected(id);
@@ -164,7 +194,9 @@ export function SkillTreeView() {
           bursts={bursts} core={core} fitSignal={fitSignal} focusId={focusId}
           sheet={ff.sheet} narrow={ff.narrow} lite={ff.coarse || ff.narrow} topInset={topInset} panelWidth={panelWidth + 12} />
       )}
-      {mode === 'list' && data && <Ledger narrow={ff.narrow} topInset={topInset} nodes={nodes} params={params} onPick={(id) => { setMode('map'); focus(id); }} onQuickLog={(id, m) => void mutate(id, () => api.addEvent({ skill_id: id, kind: 'practice', minutes: m, intensity: 2 }))} />}
+      {mode === 'list' && data && <Ledger narrow={ff.narrow} topInset={topInset + (timer ? 48 : 0)} nodes={nodes} params={params} onPick={(id) => { setMode('map'); focus(id); }}
+        timerSkill={timer?.skillId ?? null} onStop={stopTimer}
+        onStart={(id) => { const n = nodes[id]; if (n && !getTimer()) startTimer({ skillId: id, skillName: n.name, hue: n.hueResolved, intensity: Number(localStorage.getItem('aries.skills.intensity')) || 3 }); }} />}
 
       {/* top bar */}
       <div ref={topBar} className={`pointer-events-none absolute left-0 right-0 top-0 z-10 flex flex-wrap items-start ${ff.narrow ? 'gap-x-2 gap-y-1 px-3 pb-2' : 'gap-3 p-4'}`}
@@ -188,8 +220,18 @@ export function SkillTreeView() {
         </div>
       </div>
 
+      <AnimatePresence>
+        {timer && data && !(mode === 'map' && sel?.id === timer.skillId) && (
+          <TimerPill key="pill" narrow={ff.narrow} top={topInset} rightInset={sel && mode === 'map' && !ff.sheet ? panelWidth + 12 : 0} onOpen={(id) => { setMode('map'); focus(id); }} onStop={stopTimer} onCancel={cancelTimer} />
+        )}
+      </AnimatePresence>
+      <LongSessionDialog open={!!longStop} minutes={longStop?.minutes ?? 0} skill={longStop?.t.skillName ?? ''}
+        onKeep={() => setLongStop(null)}
+        onDiscard={() => { setLongStop(null); clearTimer(); toast({ title: 'Timer discarded', description: 'No XP added.' }); }}
+        onLog={(m) => { const t = longStop?.t; setLongStop(null); if (t) logTimer({ ...t, ...(getTimer() ?? {}) }, m); }} />
+
       {editing && mode === 'map' && (
-        <div className={`pointer-events-none absolute z-10 rounded-full border border-white/10 bg-black/50 px-3 py-1 text-xs text-muted-foreground ${ff.narrow ? 'left-3 right-3 text-center' : 'left-1/2 -translate-x-1/2'}`} style={{ top: ff.narrow ? topInset : 64 }}>
+        <div className={`pointer-events-none absolute z-10 rounded-full border border-white/10 bg-black/50 px-3 py-1 text-xs text-muted-foreground ${ff.narrow ? 'left-3 right-3 text-center' : 'left-1/2 -translate-x-1/2'}`} style={{ top: (ff.narrow ? topInset : 64) + (timer && sel?.id !== timer.skillId ? 54 : 0) }}>
           {tool === 'connect' ? (connectFrom ? `Connecting from ${nodes[connectFrom]?.name}: ${ff.coarse ? 'tap' : 'pick'} a second node` : `${ff.coarse ? 'Tap' : 'Pick'} two nodes to connect or disconnect`) : ff.coarse ? 'Drag nodes with a finger · drag empty space to pan · tap a node to edit it' : 'Drag nodes to arrange · select a node to rename, add sub-skills or archive'}
         </div>
       )}
@@ -241,6 +283,7 @@ export function SkillTreeView() {
             onUpdate={(patch) => mutate(null, () => api.updateTrack(sel.id, patch as Partial<SkillTrack>))}
             onAddChild={(name) => mutate(null, () => api.addTrack({ name, kind: 'skill', parent_id: sel.id, decay: sel.decay ?? 1, sort: sel.childIds.length }))}
             onArchive={async () => { const id = sel.id; select(null); await mutate(null, () => api.archiveTrack(id)); }}
+            onTimerStop={stopTimer} onTimerCancel={cancelTimer}
           />
         )}
       </AnimatePresence>
@@ -264,8 +307,24 @@ function Legend({ swatch, label }: { swatch: React.ReactNode; label: string }) {
   return <span className="flex items-center gap-1.5">{swatch}{label}</span>;
 }
 
-/** Fast practical path: every skill in one sortable ledger with quick-log buttons. */
-function Ledger({ nodes, params, onPick, onQuickLog, narrow, topInset }: { nodes: Record<string, ComputedNode>; params: SkillParams; onPick: (id: string) => void; onQuickLog: (id: string, minutes: number) => void; narrow: boolean; topInset: number }) {
+type TimerProps = { timerSkill: string | null; onStart: (id: string) => void; onStop: () => void };
+
+/** Start/stop the practice timer for one ledger row (one timer at a time). */
+function TimerBtn({ id, name, hue, timerSkill, onStart, onStop, big }: TimerProps & { id: string; name: string; hue: number; big?: boolean }) {
+  const running = timerSkill === id;
+  const busy = !!timerSkill && !running;
+  return (
+    <button onClick={() => (running ? onStop() : onStart(id))} disabled={busy} data-testid={`ledger-timer-${id}`}
+      aria-label={running ? `Stop and log ${name}` : `Start a ${name} timer`} title={busy ? 'Another timer is running' : running ? 'Stop and log' : 'Start timer'}
+      className={`tactile inline-flex items-center justify-center gap-1.5 rounded-md font-display disabled:opacity-35 ${big ? 'h-11 w-full border border-white/10 text-base' : 'px-2 py-0.5 text-[12px]'}`}
+      style={{ background: running ? `oklch(0.72 0.14 ${hue})` : big ? 'oklch(1 0 0 / 0.06)' : 'oklch(1 0 0 / 0.05)', color: running ? 'oklch(0.14 0.02 285)' : `oklch(0.9 0.08 ${hue})` }}>
+      {running ? <><Square size={11} fill="currentColor" /> Stop</> : <><Play size={11} fill="currentColor" /> Timer</>}
+    </button>
+  );
+}
+
+/** Fast practical path: every skill in one sortable ledger with a timer button per row. */
+function Ledger({ nodes, params, onPick, narrow, topInset, ...tp }: TimerProps & { nodes: Record<string, ComputedNode>; params: SkillParams; onPick: (id: string) => void; narrow: boolean; topInset: number }) {
   const [sort, setSort] = useState<'tree' | 'level' | 'rust' | 'recent'>('tree');
   const order = (pid: string | null, depth: number): ComputedNode[] => Object.values(nodes)
     .filter((n) => n.kind !== 'milestone' && ((n.parent_id ?? null) === pid || (pid === null && !!n.parent_id && !nodes[n.parent_id])))
@@ -282,14 +341,14 @@ function Ledger({ nodes, params, onPick, onQuickLog, narrow, topInset }: { nodes
       ))}
     </div>
   );
-  if (narrow) return <LedgerCards rows={rows} sort={sort} sorter={sorter} params={params} onPick={onPick} onQuickLog={onQuickLog} topInset={topInset} />;
+  if (narrow) return <LedgerCards rows={rows} sort={sort} sorter={sorter} params={params} onPick={onPick} topInset={topInset} {...tp} />;
   return (
-    <div className="absolute inset-0 overflow-y-auto overscroll-contain px-6 pt-24" style={{ paddingBottom: bottomCalc(40) }}>
+    <div className="absolute inset-0 overflow-y-auto overscroll-contain px-6" style={{ paddingTop: Math.max(96, topInset + 24), paddingBottom: bottomCalc(40) }}>
       <div className="mx-auto max-w-4xl">
         {sorter}
         <table className="w-full text-sm">
           <thead className="text-left text-[11px] uppercase tracking-wider text-muted-foreground">
-            <tr><th className="py-1">Skill</th><th>Level</th><th className="w-48">Progress</th><th className="pl-4">Sharpness</th><th>Last</th><th className="text-right">Quick log</th></tr>
+            <tr><th className="py-1">Skill</th><th>Level</th><th className="w-48">Progress</th><th className="pl-4">Sharpness</th><th>Last</th><th className="text-right">Practice</th></tr>
           </thead>
           <tbody>
             {rows.map((n) => {
@@ -307,7 +366,7 @@ function Ledger({ nodes, params, onPick, onQuickLog, narrow, topInset }: { nodes
                   <td className="pl-4 text-xs">{n.stats.xp > 0 ? `${Math.round(n.stats.sharpness * 100)}% ${sharpnessLabel(n.stats.sharpness)}` : '—'}</td>
                   <td className="text-xs text-muted-foreground">{fmtAgo(n.stats.daysSince)}</td>
                   <td className="text-right">
-                    {[15, 30, 60].map((m) => <button key={m} onClick={() => onQuickLog(n.id, m)} className="tactile ml-1 rounded bg-white/5 px-1.5 py-0.5 text-[11px] hover:bg-white/15">+{m}m</button>)}
+                    <TimerBtn id={n.id} name={n.name} hue={n.hueResolved} {...tp} />
                   </td>
                 </tr>
               );
@@ -320,9 +379,9 @@ function Ledger({ nodes, params, onPick, onQuickLog, narrow, topInset }: { nodes
 }
 
 
-/** Phone ledger: one card per skill, the three quick-log buttons big enough for a thumb. */
-function LedgerCards({ rows, sort, sorter, params, onPick, onQuickLog, topInset }: {
-  rows: ComputedNode[]; sort: string; sorter: React.ReactNode; params: SkillParams; onPick: (id: string) => void; onQuickLog: (id: string, minutes: number) => void; topInset: number;
+/** Phone ledger: one card per skill with a thumb-sized timer button. */
+function LedgerCards({ rows, sort, sorter, params, onPick, topInset, ...tp }: TimerProps & {
+  rows: ComputedNode[]; sort: string; sorter: React.ReactNode; params: SkillParams; onPick: (id: string) => void; topInset: number;
 }) {
   return (
     <div className="absolute inset-0 overflow-y-auto overscroll-contain px-3" style={{ paddingTop: topInset + 4, paddingBottom: bottomCalc(24) }}>
@@ -344,13 +403,7 @@ function LedgerCards({ rows, sort, sorter, params, onPick, onQuickLog, topInset 
                 <span>{n.stats.xp > 0 ? `${n.stats.stage} · ${Math.round(n.stats.sharpness * 100)}% ${sharpnessLabel(n.stats.sharpness)}` : 'Unpractised'}</span>
                 <span>{fmtAgo(n.stats.daysSince)}</span>
               </div>
-              <div className="mt-2 grid grid-cols-3 gap-2">
-                {[15, 30, 60].map((m) => (
-                  <button key={m} onClick={() => onQuickLog(n.id, m)} aria-label={`Log ${m} minutes of ${n.name}`}
-                    className="tactile h-11 rounded-md border border-white/10 bg-white/[0.06] font-display text-base active:bg-white/20"
-                    style={{ color: `oklch(0.9 0.08 ${n.hueResolved})` }}>+{m}m</button>
-                ))}
-              </div>
+              <div className="mt-2"><TimerBtn id={n.id} name={n.name} hue={n.hueResolved} big {...tp} /></div>
             </li>
           );
         })}
