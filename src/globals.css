@@ -218,6 +218,90 @@
 .library-markdown table { border-collapse: collapse; }
 .library-markdown th, .library-markdown td { border: 1px solid rgb(51 65 85); padding: 0.25rem 0.5rem; }
 
+/* ── Mobile / touch shell (2026-12-08) ───────────────────────────────────────
+   Contract for view builders:
+   - The view container already stops ABOVE the phone tab bar, so views never sit under it.
+   - --app-bottom-inset = how much of the view's bottom edge is still covered (the iPhone/iPad home
+     indicator when there is no tab bar; 0 when the tab bar already absorbs it). Pad bottom-anchored
+     UI with `var(--app-bottom-inset, 0px)`.
+   - --app-tabbar-h = height of the phone tab bar (0 on iPad/desktop). Only needed for UI that is
+     position:fixed against the viewport (portals), so it can clear the bar.
+   - html[data-shell='phone' | 'rail'] tells CSS which shell layout is active. */
+:root {
+  --app-tabbar-h: 0px;
+  --app-bottom-inset: env(safe-area-inset-bottom, 0px);
+  --app-top-inset: env(safe-area-inset-top, 0px);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+:root[data-shell='phone'] {
+  --app-tabbar-h: calc(58px + env(safe-area-inset-bottom, 0px));
+  --app-bottom-inset: 0px;
+}
+html, body {
+  height: 100%;
+  overscroll-behavior: none;          /* no rubber-band of the whole app on iOS */
+}
+body {
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent;
+}
+#root { min-height: 100%; }
+/* kill the 300ms double-tap-zoom wait on controls; canvases set touch-action: none themselves */
+button, a, [role='button'], [role='tab'], label, summary, input, select, textarea { touch-action: manipulation; }
+/* iOS zooms the page when a focused field is under 16px: bump the small text utilities on touch screens */
+@media (pointer: coarse) {
+  input.text-xs, input.text-sm, textarea.text-xs, textarea.text-sm, select.text-xs, select.text-sm,
+  input[class*='text-[1'], textarea[class*='text-[1'], [cmdk-input] {
+    font-size: 16px;
+  }
+}
+/* game objects you drag: no text selection / callout menu on long-press */
+.no-callout { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Shared dialogs/alerts become full-width bottom sheets on phones (unlayered so it beats utility
+   classes that individual dialogs pass in, e.g. max-w-3xl or h-[80vh]). */
+@media (max-width: 639px) {
+  .aries-dialog {
+    left: 0 !important;
+    right: 0 !important;
+    top: auto !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - var(--app-top-inset) - 16px) !important;
+    translate: none !important;   /* Tailwind v4 centres with the `translate` property */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 18px 18px 0 0 !important;
+    border-left: 0; border-right: 0; border-bottom: 0;
+    padding-top: 26px;
+    padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .aries-dialog::before {
+    /* grabber */
+    content: '';
+    position: absolute;
+    top: 9px;
+    left: 50%;
+    width: 40px;
+    height: 5px;
+    margin-left: -20px;
+    border-radius: 99px;
+    background: hsl(var(--muted-foreground) / 0.45);
+  }
+  .aries-dialog[data-state='open'] { animation: aries-sheet-up 260ms cubic-bezier(.2,.9,.3,1.05) both; }
+  .aries-dialog[data-state='closed'] { animation: aries-sheet-down 180ms ease-in both; }
+}
+@keyframes aries-sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes aries-sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .aries-dialog[data-state='open'], .aries-dialog[data-state='closed'] { animation-duration: 1ms; }
+}
+.aries-dialog-close { min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+@media (pointer: fine) { .aries-dialog-close { min-width: 0; min-height: 0; } }
+
 /* Workshop utilities shared by every view */
 .paper { background: hsl(var(--paper)); color: hsl(var(--paper-ink)); box-shadow: 0 1px 0 hsl(var(--paper-edge)) inset, var(--shadow-lift); }
 .font-display { font-family: var(--font-display); letter-spacing: 0.04em; }

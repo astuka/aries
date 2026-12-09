@@ -164,7 +164,7 @@ export function TodoItem({
                     variant="ghost"
                     size="icon"
                     className={cn(
-                        "h-8 w-8 text-muted-foreground hover:text-primary",
+                        "h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-primary",
                         todo.atomicCompleted && "text-primary bg-primary/10"
                     )}
                     onClick={() => handleAtomicCompletion(todo)}
@@ -176,7 +176,7 @@ export function TodoItem({
                     <Button
                         variant="ghost"
                         size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-primary"
+                        className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-primary"
                         onClick={() => onToggleDescription(todo.id)}
                     >
                         {isDescriptionExpanded ? (
@@ -192,7 +192,7 @@ export function TodoItem({
                 />
                 <AlertDialog>
                     <AlertDialogTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-destructive">
+                        <Button variant="ghost" size="icon" className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-destructive">
                             <Trash2 className="h-4 w-4" />
                         </Button>
                     </AlertDialogTrigger>
@@ -214,7 +214,7 @@ export function TodoItem({
                 <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-primary"
+                    className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-primary"
                     onClick={() => handleDelayTodo(todo)}
                     title="Delay this task"
                 >
@@ -223,7 +223,7 @@ export function TodoItem({
                 <Button
                     variant="ghost"
                     size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-primary"
+                    className="h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 text-muted-foreground hover:text-primary"
                     onClick={() => handlePuntTodo(todo)}
                     title="Move to tomorrow"
                 >

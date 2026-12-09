@@ -1,5 +1,5 @@
 // HUD, Next round button, build tray, inspector and run sheet for the Factory view.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Heart, Factory as FactoryIcon, Plus, Trash2, X, Undo2, ListChecks, ToggleLeft, Check, Cog } from 'lucide-react';
 import type { SkillNode } from '@/lib/types';
@@ -11,10 +11,28 @@ import type { MachineState } from './layout';
 
 // ---------------------------------------------------------------- HUD
 export function Hud(props: {
-  health: number | null; round: number; left: number; done: number; damage: number; unpulled: number; parked: number;
+  health: number | null; round: number; left: number; done: number; damage: number; unpulled: number; parked: number; compact?: boolean;
 }) {
-  const { health, round, left, done, damage, unpulled, parked } = props;
+  const { health, round, left, done, damage, unpulled, parked, compact } = props;
   const hpColor = health === null ? '' : health <= 10 ? 'text-red-400' : health <= 25 ? 'text-orange-300' : 'text-emerald-300';
+  if (compact) {
+    // phone: one slim strip, every number still visible
+    return (
+      <div className="pointer-events-auto flex w-full max-w-md items-stretch overflow-hidden rounded-xl border border-black/60 bg-[hsl(24_10%_9%/0.94)] shadow-[var(--shadow-drop)]" data-testid="factory-hud">
+        <div className="flex shrink-0 flex-col items-center justify-center px-2.5 text-[hsl(24_30%_10%)]" style={{ background: 'hsl(var(--view-accent))' }} title={`Factory, round ${round}`}>
+          <FactoryIcon className="h-4 w-4" />
+          <div className="text-[10px] font-bold leading-none tabular-nums">R{round}</div>
+        </div>
+        <HudCell compact label="Health"><Heart className={cn('h-3.5 w-3.5 fill-current', hpColor)} /><span className={hpColor}>{health ?? '…'}</span></HudCell>
+        <HudCell compact label="To do">{left}<span className="text-xs text-stone-500">/{left + done}</span></HudCell>
+        <HudCell compact label="At reset">
+          <span data-testid="factory-damage" className={damage > 0 ? 'text-red-300' : 'text-emerald-300'}>−{damage}</span>
+        </HudCell>
+        {unpulled > 0 ? <HudCell compact label="Levers"><span className="text-amber-300">{unpulled}</span></HudCell>
+          : parked > 0 ? <HudCell compact label="Parked"><span className="text-stone-400">{parked}</span></HudCell> : null}
+      </div>
+    );
+  }
   return (
     <div className="pointer-events-auto flex items-stretch overflow-hidden rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.92)] shadow-[var(--shadow-drop)]" data-testid="factory-hud">
       <div className="flex items-center gap-2 border-r border-black/50 px-3 text-[hsl(24_30%_10%)]" style={{ background: 'hsl(var(--view-accent))' }}>
@@ -35,9 +53,9 @@ export function Hud(props: {
   );
 }
 
-function HudCell({ label, children, title }: { label: string; children: React.ReactNode; title?: string }) {
+function HudCell({ label, children, title, compact }: { label: string; children: React.ReactNode; title?: string; compact?: boolean }) {
   return (
-    <div className="flex flex-col justify-center border-r border-black/40 px-3 py-1.5 last:border-r-0" title={title}>
+    <div className={cn('flex flex-col justify-center border-r border-black/40 last:border-r-0', compact ? 'min-w-0 flex-1 items-center px-1.5 py-1' : 'px-3 py-1.5')} title={title}>
       <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-stone-500">{label}</div>
       <div className="flex items-center gap-1 text-[15px] font-bold tabular-nums text-stone-100">{children}</div>
     </div>
@@ -45,8 +63,8 @@ function HudCell({ label, children, title }: { label: string; children: React.Re
 }
 
 // ---------------------------------------------------------------- Next round
-export function NextRoundButton({ damage, left, levers, onReset }: {
-  damage: number; left: number; levers: number; onReset: (withDamage: boolean) => Promise<boolean>;
+export function NextRoundButton({ damage, left, levers, onReset, compact }: {
+  damage: number; left: number; levers: number; onReset: (withDamage: boolean) => Promise<boolean>; compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -57,11 +75,11 @@ export function NextRoundButton({ damage, left, levers, onReset }: {
   return (
     <>
       <div className="pointer-events-auto flex flex-col items-center gap-1.5">
-        <div className="fx-guard">
-          <button type="button" className="fx-big-button flex flex-col items-center justify-center" onClick={() => setOpen(true)} aria-label="Next round">
-            <Undo2 className="h-5 w-5 -scale-x-100" />
-            <span className="font-display text-[13px] leading-none">Next</span>
-            <span className="font-display text-[13px] leading-none">round</span>
+        <div className={cn('fx-guard', compact && 'is-compact')}>
+          <button type="button" className={cn('fx-big-button flex flex-col items-center justify-center', compact && 'is-compact')} onClick={() => setOpen(true)} aria-label="Next round">
+            <Undo2 className={compact ? 'h-4 w-4 -scale-x-100' : 'h-5 w-5 -scale-x-100'} />
+            <span className={cn('font-display leading-none', compact ? 'text-[11px]' : 'text-[13px]')}>Next</span>
+            <span className={cn('font-display leading-none', compact ? 'text-[11px]' : 'text-[13px]')}>round</span>
           </button>
         </div>
       </div>
@@ -84,7 +102,7 @@ export function NextRoundButton({ damage, left, levers, onReset }: {
               </div>
             </DialogDescription>
           </DialogHeader>
-          <DialogFooter className="flex-col gap-2 sm:flex-row">
+          <DialogFooter className="flex-col gap-2 sm:flex-row [&>button]:pointer-coarse:h-11">
             <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
             <Button variant="secondary" onClick={() => run(false)} disabled={busy}><Heart className="mr-2 h-4 w-4" />No damage</Button>
             <Button variant="destructive" onClick={() => run(true)} disabled={busy}>{busy ? 'Resetting…' : 'Next round'}</Button>
@@ -96,62 +114,138 @@ export function NextRoundButton({ damage, left, levers, onReset }: {
 }
 
 // ---------------------------------------------------------------- Build tray
-export function BuildTray({ unplaced, onStartPlace, onCreateRoutine, onAutoLayout }: {
+type PlacePoint = { clientX: number; clientY: number; pointerType?: string };
+const SHEET = 'pointer-events-auto flex w-full flex-col overflow-hidden rounded-t-2xl border-t border-black/60 bg-[hsl(24_10%_9%/0.97)] shadow-[0_-14px_30px_-12px_hsl(0_0%_0%/0.9)]';
+const SHEET_PAD = { paddingBottom: 'var(--app-bottom-inset, 0px)' } as const;
+
+export function BuildTray({ unplaced, onStartPlace, onTapPlace, onCreateRoutine, onAutoLayout, onDone, compact, hidden }: {
   unplaced: SkillNode[];
-  onStartPlace: (e: React.PointerEvent, kind: 'routine' | 'lever', id: string | null, label: string) => void;
+  onStartPlace: (pt: PlacePoint, kind: 'routine' | 'lever', id: string | null, label: string) => void;
+  onTapPlace: (kind: 'routine' | 'lever', id: string | null, label: string) => void;
   onCreateRoutine: (label: string) => void;
   onAutoLayout: () => void;
+  onDone: () => void;
+  compact?: boolean;
+  hidden?: boolean;
 }) {
   const [draft, setDraft] = useState('');
+  const part = (kind: 'routine' | 'lever', id: string | null, label: string) => ({
+    onPick: (pt: PlacePoint) => onStartPlace(pt, kind, id, label),
+    onTap: () => onTapPlace(kind, id, label),
+  });
   return (
     <motion.aside
       data-tray
-      initial={{ x: -24, opacity: 0 }}
-      animate={{ x: 0, opacity: 1 }}
-      exit={{ x: -24, opacity: 0 }}
-      className="pointer-events-auto flex max-h-full w-64 flex-col overflow-hidden rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] shadow-[var(--shadow-drop)]"
+      initial={compact ? false : { x: -24, opacity: 0 }}
+      animate={compact ? { y: hidden ? '85%' : 0, opacity: hidden ? 0.25 : 1 } : { x: 0, opacity: 1 }}
+      exit={compact ? undefined : { x: -24, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 38 }}
+      className={cn(
+        compact ? SHEET : 'pointer-events-auto flex max-h-full w-64 flex-col overflow-hidden rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] shadow-[var(--shadow-drop)]',
+        hidden && 'pointer-events-none',
+      )}
+      style={compact ? SHEET_PAD : undefined}
+      data-testid="factory-tray"
     >
-      <div className="border-b border-black/50 px-3 py-2">
-        <div className="font-display text-lg view-accent">Parts</div>
-        <div className="text-xs text-stone-400">Drag onto the floor. Drag a machine to move it, drag its dot to lay a belt, click a belt to remove it.</div>
+      {compact && <Grabber />}
+      <div className={cn('flex items-start gap-2 border-b border-black/50 px-3', compact ? 'pb-2' : 'py-2')}>
+        <div className="min-w-0 flex-1">
+          <div className="font-display text-lg view-accent">Parts</div>
+          <div className="text-xs text-stone-400">
+            {compact
+              ? 'Tap a part to drop it mid-floor, or hold and drag it into place.'
+              : 'Drag onto the floor (or tap a part). Drag a machine to move it, drag its dot to lay a belt, click or tap a belt to remove it.'}
+          </div>
+        </div>
+        {compact && (
+          <Button size="sm" onClick={onDone} className="h-11 shrink-0 gap-1.5 bg-[hsl(var(--view-accent))] px-4 text-[hsl(24_30%_10%)] hover:bg-[hsl(var(--view-accent)/0.9)]">
+            <Check className="h-4 w-4" />Done
+          </Button>
+        )}
       </div>
-      <div className="space-y-2 border-b border-black/50 p-3">
-        <TrayPart onPointerDown={e => onStartPlace(e, 'lever', null, 'Lever')} icon={<ToggleLeft className="h-4 w-4" />} accent>
-          Lever <span className="text-xs text-stone-400">(choose a path)</span>
+      <div className={cn('space-y-2 border-b border-black/50 p-3', compact && 'flex gap-2 space-y-0')}>
+        <TrayPart {...part('lever', null, 'Lever')} icon={<ToggleLeft className="h-4 w-4" />} accent compact={compact}>
+          Lever <span className="text-xs text-stone-400">{compact ? '' : '(choose a path)'}</span>
         </TrayPart>
         <form
-          className="flex gap-1.5"
+          className={cn('flex gap-1.5', compact && 'min-w-0 flex-1')}
           onSubmit={e => { e.preventDefault(); if (draft.trim()) { onCreateRoutine(draft.trim()); setDraft(''); } }}
         >
-          <Input value={draft} onChange={e => setDraft(e.target.value)} placeholder="New routine…" className="h-8 text-sm" aria-label="New routine name" />
-          <Button size="icon" className="h-8 w-8 shrink-0" type="submit" aria-label="Add routine"><Plus className="h-4 w-4" /></Button>
+          <Input value={draft} onChange={e => setDraft(e.target.value)} placeholder="New routine…" className={cn('text-sm', compact ? 'h-11 text-base' : 'h-8 pointer-coarse:h-11')} aria-label="New routine name" />
+          <Button size="icon" className={cn('shrink-0', compact ? 'h-11 w-11' : 'h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11')} type="submit" aria-label="Add routine"><Plus className="h-4 w-4" /></Button>
         </form>
       </div>
       <div className="flex items-center justify-between px-3 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">
         <span>Unplaced routines ({unplaced.length})</span>
       </div>
-      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3 pt-2">
+      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain p-3 pt-2">
         {unplaced.length === 0 && <div className="text-xs text-stone-500">Every routine is on the floor.</div>}
         {unplaced.map(n => (
-          <TrayPart key={n.id} onPointerDown={e => onStartPlace(e, 'routine', n.id, n.label)} icon={<Cog className="h-4 w-4" />}>
+          <TrayPart key={n.id} {...part('routine', n.id, n.label)} icon={<Cog className="h-4 w-4" />} compact={compact}>
             <span className="truncate">{n.label}</span>
           </TrayPart>
         ))}
       </div>
       <div className="border-t border-black/50 p-2">
-        <Button variant="ghost" size="sm" className="w-full text-xs text-stone-400" onClick={onAutoLayout}>Re-tidy every routine in tree order</Button>
+        <Button variant="ghost" size="sm" className="w-full text-xs text-stone-400 pointer-coarse:h-11" onClick={onAutoLayout}>Re-tidy every routine in tree order</Button>
       </div>
     </motion.aside>
   );
 }
 
-function TrayPart({ children, icon, onPointerDown, accent }: { children: React.ReactNode; icon: React.ReactNode; onPointerDown: (e: React.PointerEvent) => void; accent?: boolean }) {
+function Grabber() {
+  return <div aria-hidden className="mx-auto mb-1 mt-2 h-[5px] w-10 shrink-0 rounded-full bg-stone-600" />;
+}
+
+/** A draggable tray part. Mouse: drag at once. Touch/pen: a quick tap places it mid-floor; press and
+ *  hold (~220 ms) picks it up to drag; moving before that scrolls the list instead. */
+function TrayPart({ children, icon, onPick, onTap, accent, compact }: {
+  children: React.ReactNode; icon: React.ReactNode; onPick: (pt: PlacePoint) => void; onTap: () => void; accent?: boolean; compact?: boolean;
+}) {
+  const pending = useRef<{ x: number; y: number; timer: number; picked: boolean; id: number } | null>(null);
+  const [armed, setArmed] = useState(false);
+  const clear = () => { if (pending.current) window.clearTimeout(pending.current.timer); pending.current = null; setArmed(false); };
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse') { if (e.button === 0) { e.preventDefault(); onPick(e); } return; }
+    const pt = { clientX: e.clientX, clientY: e.clientY, pointerType: e.pointerType };
+    const timer = window.setTimeout(() => {
+      if (!pending.current) return;
+      pending.current.picked = true;
+      setArmed(true);
+      navigator.vibrate?.(8);
+      onPick(pt);
+    }, 220);
+    pending.current = { x: e.clientX, y: e.clientY, timer, picked: false, id: e.pointerId };
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    const p = pending.current;
+    if (!p || p.picked || p.id !== e.pointerId) return;
+    if (Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y) > 8) clear(); // it's a scroll
+  };
+  const onPointerUp = (e: React.PointerEvent) => {
+    const p = pending.current;
+    if (!p || p.id !== e.pointerId) return;
+    const tap = !p.picked;
+    clear();
+    if (tap) onTap();
+  };
   return (
     <div
+      role="button"
+      tabIndex={0}
       onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={clear}
+      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onTap(); } }}
+      onContextMenu={e => e.preventDefault()}
       className={cn(
-        'tactile flex cursor-grab touch-none select-none items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm active:cursor-grabbing',
+        'tactile no-callout flex cursor-grab select-none items-center gap-2 rounded-md border px-2.5 text-sm active:cursor-grabbing',
+        'touch-pan-y pointer-fine:touch-none',
+        compact ? 'min-h-[46px] py-2' : 'py-1.5 pointer-coarse:min-h-11',
+        armed && 'scale-[1.03] shadow-[var(--shadow-drop)]',
         accent ? 'border-[hsl(var(--view-accent)/0.6)] bg-[hsl(var(--view-accent)/0.15)] text-stone-100' : 'border-black/50 bg-[hsl(30_6%_18%)] text-stone-200',
+        accent && compact && 'shrink-0',
       )}
     >
       <span className={accent ? 'view-accent' : 'text-stone-400'}>{icon}</span>
@@ -161,7 +255,8 @@ function TrayPart({ children, icon, onPointerDown, accent }: { children: React.R
 }
 
 // ---------------------------------------------------------------- Inspector
-export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplace, onDeleteLever, onSetOutputs, onRemoveBelt }: {
+export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplace, onDeleteLever, onSetOutputs, onRemoveBelt, compact }: {
+  compact?: boolean;
   node: SkillNode;
   outgoing: Array<{ to: string; port: string | null }>;
   labelOf: (id: string) => string;
@@ -178,14 +273,19 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
     <motion.aside
       data-tray
       key={node.id}
-      initial={{ x: 24, opacity: 0 }}
+      initial={compact ? false : { x: 24, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
-      exit={{ x: 24, opacity: 0 }}
-      className="pointer-events-auto w-72 space-y-3 rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] p-3 shadow-[var(--shadow-drop)]"
+      exit={compact ? undefined : { x: 24, opacity: 0 }}
+      className={compact
+        ? cn(SHEET, 'min-h-0 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3')
+        : 'pointer-events-auto max-h-full w-72 space-y-3 overflow-y-auto rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] p-3 shadow-[var(--shadow-drop)]'}
+      style={compact ? { paddingBottom: 'calc(12px + var(--app-bottom-inset, 0px))' } : undefined}
+      data-testid="factory-inspector"
     >
+      {compact && <Grabber />}
       <div className="flex items-center justify-between">
         <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">{lever ? 'Lever' : 'Routine machine'}</div>
-        <button type="button" onClick={onClose} className="text-stone-500 hover:text-stone-200" aria-label="Close inspector"><X className="h-4 w-4" /></button>
+        <button type="button" onClick={onClose} className="-mr-2 flex h-9 w-9 items-center justify-center text-stone-500 hover:text-stone-200 pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Close inspector"><X className="h-4 w-4" /></button>
       </div>
       <BlurInput key={`l-${node.id}`} value={node.label} onCommit={onRename} aria-label="Label" />
       {lever && (
@@ -195,14 +295,14 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
             <div key={o.id} className="flex gap-1.5">
               <BlurInput value={o.label} onCommit={v => onSetOutputs(outs.map(x => (x.id === o.id ? { ...x, label: v } : x)))} aria-label="Output label" />
               <Button
-                variant="ghost" size="icon" className="h-8 w-8 shrink-0" disabled={outs.length <= 2}
+                variant="ghost" size="icon" className="h-8 w-8 shrink-0 pointer-coarse:h-11 pointer-coarse:w-11" disabled={outs.length <= 2}
                 onClick={() => onSetOutputs(outs.filter(x => x.id !== o.id))} aria-label={`Remove output ${o.label}`}
               ><X className="h-4 w-4" /></Button>
             </div>
           ))}
           {outs.length < 4 && (
             <Button
-              variant="outline" size="sm" className="w-full"
+              variant="outline" size="sm" className="w-full pointer-coarse:h-11"
               onClick={() => onSetOutputs([...outs, { id: crypto.randomUUID().slice(0, 8), label: `Path ${String.fromCharCode(65 + outs.length)}` }])}
             ><Plus className="mr-1 h-3.5 w-3.5" />Add output</Button>
           )}
@@ -215,14 +315,14 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
           <div key={`${b.port}-${b.to}`} className="flex items-center gap-1.5 text-sm text-stone-300">
             {b.port && <span className="rounded bg-[hsl(var(--view-accent)/0.2)] px-1 text-[11px] view-accent">{outs.find(o => o.id === b.port)?.label ?? '?'}</span>}
             <span className="min-w-0 flex-1 truncate">→ {labelOf(b.to)}</span>
-            <button type="button" className="text-stone-500 hover:text-red-400" onClick={() => onRemoveBelt(b.to, b.port)} aria-label={`Remove belt to ${labelOf(b.to)}`}><X className="h-3.5 w-3.5" /></button>
+            <button type="button" className="flex h-7 w-7 items-center justify-center text-stone-500 hover:text-red-400 pointer-coarse:h-11 pointer-coarse:w-11" onClick={() => onRemoveBelt(b.to, b.port)} aria-label={`Remove belt to ${labelOf(b.to)}`}><X className="h-3.5 w-3.5" /></button>
           </div>
         ))}
       </div>
       {lever ? (
-        <Button variant="destructive" size="sm" className="w-full" onClick={onDeleteLever}><Trash2 className="mr-1 h-3.5 w-3.5" />Delete lever</Button>
+        <Button variant="destructive" size="sm" className="w-full pointer-coarse:h-11" onClick={onDeleteLever}><Trash2 className="mr-1 h-3.5 w-3.5" />Delete lever</Button>
       ) : (
-        <Button variant="outline" size="sm" className="w-full" onClick={onUnplace}>Take off the floor (keeps the routine)</Button>
+        <Button variant="outline" size="sm" className="w-full pointer-coarse:h-11" onClick={onUnplace}>Take off the floor (keeps the routine)</Button>
       )}
     </motion.aside>
   );
@@ -238,7 +338,7 @@ function BlurInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: 
       onChange={e => setV(e.target.value)}
       onBlur={commit}
       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setV(value); (e.target as HTMLInputElement).blur(); } }}
-      className="h-8 text-sm"
+      className="h-8 text-sm pointer-coarse:h-11"
     />
   );
 }
@@ -246,7 +346,8 @@ function BlurInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: 
 // ---------------------------------------------------------------- Run sheet (fast list path)
 export type SheetRow = { node: SkillNode; state: MachineState; damage: number };
 
-export function RunSheet({ rows, onToggle, onPull, onClose }: {
+export function RunSheet({ rows, onToggle, onPull, onClose, compact }: {
+  compact?: boolean;
   rows: SheetRow[];
   onToggle: (id: string) => void;
   onPull: (id: string, port: string | null) => void;
@@ -259,16 +360,19 @@ export function RunSheet({ rows, onToggle, onPull, onClose }: {
   return (
     <motion.aside
       data-tray
-      initial={{ x: 24, opacity: 0 }}
+      initial={compact ? false : { x: 24, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
-      exit={{ x: 24, opacity: 0 }}
-      className="pointer-events-auto flex max-h-full w-80 flex-col overflow-hidden rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] shadow-[var(--shadow-drop)]"
+      exit={compact ? undefined : { x: 24, opacity: 0 }}
+      className={compact ? SHEET : 'pointer-events-auto flex max-h-full w-80 flex-col overflow-hidden rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] shadow-[var(--shadow-drop)]'}
+      style={compact ? SHEET_PAD : undefined}
+      data-testid="factory-run-sheet"
     >
-      <div className="flex items-center justify-between border-b border-black/50 px-3 py-2">
+      {compact && <Grabber />}
+      <div className={cn('flex items-center justify-between border-b border-black/50 px-3', compact ? 'pb-1' : 'py-2')}>
         <div className="flex items-center gap-2 font-display text-lg view-accent"><ListChecks className="h-4 w-4" />Run sheet</div>
-        <button type="button" onClick={onClose} className="text-stone-500 hover:text-stone-200" aria-label="Close run sheet"><X className="h-4 w-4" /></button>
+        <button type="button" onClick={onClose} className="-mr-2 flex h-9 w-9 items-center justify-center text-stone-500 hover:text-stone-200 pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Close run sheet"><X className="h-4 w-4" /></button>
       </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">
         {levers.length > 0 && (
           <Section title="Levers">
             {levers.map(({ node }) => (
@@ -279,7 +383,7 @@ export function RunSheet({ rows, onToggle, onPull, onClose }: {
                     <button
                       key={o.id} type="button"
                       onClick={() => onPull(node.id, node.leverChoice === o.id ? null : o.id)}
-                      className={cn('rounded border px-2 py-0.5 text-xs', node.leverChoice === o.id ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200' : 'border-stone-700 text-stone-300 hover:border-[hsl(var(--view-accent))]')}
+                      className={cn('rounded border px-2 py-0.5 text-xs pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm', node.leverChoice === o.id ? 'border-emerald-500 bg-emerald-500/20 text-emerald-200' : 'border-stone-700 text-stone-300 hover:border-[hsl(var(--view-accent))]')}
                     >{o.label}</button>
                   ))}
                 </div>
@@ -314,7 +418,7 @@ function SheetItem({ row, onToggle }: { row: SheetRow; onToggle: (id: string) =>
     <button
       type="button"
       onClick={() => onToggle(row.node.id)}
-      className={cn('flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-white/5', parked && 'opacity-50')}
+      className={cn('flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-sm hover:bg-white/5 pointer-coarse:min-h-11 pointer-coarse:text-[15px]', parked && 'opacity-50')}
     >
       <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border', done ? 'border-emerald-500 bg-emerald-500/30' : 'border-stone-600')}>
         <AnimatePresence>{done && <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }}><Check className="h-3 w-3 text-emerald-300" /></motion.span>}</AnimatePresence>

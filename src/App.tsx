@@ -36,7 +36,7 @@ export function App() {
               <NoteLinksProvider>
                 <AutoPuntProvider />
                 <SidebarProvider>
-                  <div className="flex min-h-screen flex-col bg-background md:flex-row">
+                  <div className="flex min-h-dvh flex-col bg-background md:flex-row">
                     <AppSidebar />
                     <SidebarInset>
                       <DashboardPage />

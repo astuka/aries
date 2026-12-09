@@ -52,7 +52,7 @@ export function UserProfile() {
       <>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="mx-auto h-9 w-9 rounded-full p-0" title="Profile and settings">
+              <Button variant="ghost" className="mx-auto h-9 w-9 rounded-full p-0 pointer-coarse:h-11 pointer-coarse:w-11" title="Profile and settings">
                   <Avatar className="h-8 w-8">
                       <AvatarImage src={user.avatarUrl} alt={user.name} data-ai-hint="user avatar" />
                       <AvatarFallback>{user.name.charAt(0).toUpperCase()}</AvatarFallback>

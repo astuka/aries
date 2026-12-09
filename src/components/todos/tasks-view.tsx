@@ -7,7 +7,7 @@ import { CleanupTab } from './cleanup-tab';
 // The planner screens (kept from the desktop app) behind one view: Today, All, Calendar, Cleanup.
 export function TasksView() {
   return (
-    <div className="h-full overflow-y-auto px-4 pb-10 pt-20 md:px-8">
+    <div className="h-full overflow-y-auto overscroll-contain px-3 pt-4 sm:px-4 md:px-8 md:pt-20" style={{ paddingBottom: 'calc(2.5rem + var(--app-bottom-inset, 0px))' }}>
       <div className="mx-auto max-w-4xl">
         <Tabs defaultValue="today">
           <TabsList>

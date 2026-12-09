@@ -3,10 +3,11 @@ import { useSkillTree } from '@/hooks/use-skill-tree';
 import { Shield } from 'lucide-react';
 import { useSidebar } from '@/components/ui/sidebar';
 
-export function PotentialDamageCalculator() {
+export function PotentialDamageCalculator({ expanded = false }: { expanded?: boolean } = {}) {
   // Shared with the Factory HUD: skips Star Map-parked nodes AND machines parked by a factory lever.
   const { potentialDamage: liveDamage, isLoading } = useSkillTree();
-  const { state } = useSidebar();
+  const { state: sidebarState } = useSidebar();
+  const state = expanded ? 'expanded' : sidebarState;
   const potentialDamage = isLoading ? 0 : liveDamage;
 
   if (state === "collapsed") {

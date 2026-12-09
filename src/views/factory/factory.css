@@ -22,8 +22,10 @@
     13px 11px,
     17px 19px;
   cursor: grab;
-  touch-action: none;
+  touch-action: none;           /* we own pinch / pan / taps here (no double-tap page zoom) */
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .factory-floor.is-panning { cursor: grabbing; }
 .factory-floor::after {
@@ -50,6 +52,10 @@
     0 10px 18px -8px hsl(0 0% 0% / 0.8),
     0 2px 0 hsl(30 10% 6%);
   cursor: pointer;
+  /* game object: no iOS long-press callout / text selection */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .fx-machine::before, .fx-machine::after {
   /* rivets */
@@ -187,6 +193,12 @@
   z-index: 3;
 }
 .fx-port-handle:hover { transform: scale(1.2); }
+.fx-port-handle::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; } /* bigger hit area */
+@media (pointer: coarse) {
+  .fx-port-handle { transform: scale(1.35); }
+  .fx-port-handle::after { inset: -12px; }
+  .fx-belt-hit { stroke-width: 30; }
+}
 
 /* ---------- belts ---------- */
 .fx-belt-bed { fill: none; stroke: hsl(30 8% 6%); stroke-width: 16; stroke-linejoin: round; stroke-linecap: square; }
@@ -225,6 +237,9 @@
 }
 .fx-big-button:hover { transform: translateY(-1px); }
 .fx-big-button:active { transform: translateY(7px); box-shadow: 0 1px 0 hsl(2 60% 18%), 0 4px 10px -4px hsl(0 0% 0% / 0.8), 0 2px 0 hsl(8 100% 85% / 0.5) inset; }
+.fx-big-button.is-compact { width: 70px; height: 70px; border-width: 3px; box-shadow: 0 6px 0 hsl(2 60% 18%), 0 10px 18px -6px hsl(0 0% 0% / 0.8), 0 2px 0 hsl(8 100% 85% / 0.5) inset; }
+.fx-big-button.is-compact:active { transform: translateY(5px); }
+.fx-guard.is-compact { padding: 7px; }
 .fx-guard {
   border-radius: 999px;
   padding: 10px;
