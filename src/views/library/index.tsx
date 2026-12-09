@@ -57,7 +57,10 @@ export function LibraryView() {
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | null = null;
-    return subscribeToNotes(() => { if (t) clearTimeout(t); t = setTimeout(reload, 400); });
+    // While the page editor is open it autosaves every few seconds: don't refetch the whole shelf (bodies included)
+    // on each of our own saves; saved() already updates the open book, and the next change after it closes reloads.
+    const later = () => { if (document.querySelector('[data-doc-editor]')) { t = setTimeout(later, 3000); return; } reload(); };
+    return subscribeToNotes(() => { if (t) clearTimeout(t); t = setTimeout(later, 400); });
   }, [reload]);
 
   // ---- search (the existing ranked full-text search) ----
@@ -264,7 +267,7 @@ function ReadingDesk({ deskRef, over, recent, onOpen }: { deskRef: React.RefObje
       </div>
       <div className="hidden w-[240px] shrink-0 text-right text-[11px] leading-5 text-[hsl(38_30%_80%/0.6)] lg:block">
         <kbd className="font-mono">/</kbd> search · <kbd className="font-mono">⏎</kbd> open top hit<br />
-        <kbd className="font-mono">← →</kbd> turn · <kbd className="font-mono">E</kbd> edit · <kbd className="font-mono">Esc</kbd> close · <kbd className="font-mono">N</kbd> new
+        <kbd className="font-mono">← →</kbd> turn · double-click or <kbd className="font-mono">E</kbd> write · <kbd className="font-mono">Esc</kbd> close · <kbd className="font-mono">N</kbd> new
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { NOTE_KINDS, type LibraryNote } from '@/lib/library';
+import { NOTE_KINDS, shortlistRank, type LibraryNote } from '@/lib/library';
 import { cn } from '@/lib/utils';
 import { bookLook, primaryTag, type BookLook } from './book-style';
 import { CoverFace, SpineFace } from './book-art';
@@ -7,7 +7,7 @@ import { SHELF_LABEL } from './data';
 
 export type GroupBy = 'kind' | 'tag';
 type Item = { note: LibraryNote; look: BookLook; face: boolean; width: number };
-type Row = { key: string; top: number; label: string | null; count: number; items: Item[]; empty?: boolean };
+type Row = { key: string; top: number; label: string | null; count: number; items: Item[]; empty?: boolean; fiction?: boolean };
 
 const UPRIGHT = 22;
 const PAD = 16;
@@ -17,23 +17,29 @@ const GAP = 1;
 
 function sections(notes: LibraryNote[], groupBy: GroupBy): { key: string; label: string; notes: LibraryNote[] }[] {
   const order = (a: LibraryNote, b: LibraryNote) => (Number(b.pinned) - Number(a.pinned)) || a.title.localeCompare(b.title);
+  // Fiction: Jacob's shortlist, in priority order (shortlist-<n> tag), always the top shelf.
+  const fictionOrder = (a: LibraryNote, b: LibraryNote) => (shortlistRank(a) - shortlistRank(b)) || a.title.localeCompare(b.title);
+  const fiction = notes.filter((n) => n.kind === 'fiction').sort(fictionOrder);
   if (groupBy === 'kind') {
-    return NOTE_KINDS.map((k) => ({ key: k, label: SHELF_LABEL[k], notes: notes.filter((n) => n.kind === k).sort(order) }));
+    return NOTE_KINDS.map((k) => ({ key: k, label: SHELF_LABEL[k], notes: k === 'fiction' ? fiction : notes.filter((n) => n.kind === k).sort(order) }))
+      .filter((s) => s.key !== 'fiction' || s.notes.length > 0);
   }
+  const rest = notes.filter((n) => n.kind !== 'fiction');
   // Tag shelves: each book goes on the shelf of its most specific shared tag (fewest books, at least 4).
   // Umbrella tags that cover over 40% of the library would swallow everything, so they never make a shelf.
   const count = new Map<string, number>();
-  for (const n of notes) for (const t of n.tags) count.set(t, (count.get(t) ?? 0) + 1);
-  for (const [t, c] of count) if (c < 4 || c > notes.length * 0.4) count.delete(t);
+  for (const n of rest) for (const t of n.tags) count.set(t, (count.get(t) ?? 0) + 1);
+  for (const [t, c] of count) if (c < 4 || c > rest.length * 0.4) count.delete(t);
   const shelf = new Map<string, LibraryNote[]>();
-  for (const n of notes) {
+  for (const n of rest) {
     const shared = n.tags.filter((t) => count.has(t)).sort((a, b) => (count.get(a)! - count.get(b)!) || a.localeCompare(b));
     const t = shared[0] ?? '';
     (shelf.get(t) ?? shelf.set(t, []).get(t)!).push(n);
   }
-  return [...shelf.entries()]
+  const tagged = [...shelf.entries()]
     .sort((a, b) => (a[0] === '' ? 1 : b[0] === '' ? -1 : b[1].length - a[1].length || a[0].localeCompare(b[0])))
     .map(([t, ns]) => ({ key: `tag:${t}`, label: t ? `#${t}` : 'Unsorted', notes: ns.sort(order) }));
+  return fiction.length ? [{ key: 'fiction', label: SHELF_LABEL.fiction, notes: fiction }, ...tagged] : tagged;
 }
 
 function layout(notes: LibraryNote[], groupBy: GroupBy, width: number): Row[] {
@@ -44,12 +50,12 @@ function layout(notes: LibraryNote[], groupBy: GroupBy, width: number): Row[] {
     let items: Item[] = []; let used = 0; let first = true;
     const flush = (force = false) => {
       if (!items.length && !force) return;
-      rows.push({ key: `${s.key}:${rows.length}`, top, label: first ? s.label : null, count: s.notes.length, items, empty: !s.notes.length });
+      rows.push({ key: `${s.key}:${rows.length}`, top, label: first ? s.label : null, count: s.notes.length, items, empty: !s.notes.length, fiction: s.key === 'fiction' });
       top += ROW_H; items = []; used = 0; first = false;
     };
     for (const note of s.notes) {
       const look = bookLook(note);
-      const face = note.pinned;
+      const face = note.pinned && note.kind !== 'fiction';
       const w = face ? look.coverW + 10 : look.w + GAP;
       if (used + w > inner && items.length) flush();
       items.push({ note, look, face, width: w }); used += w;
@@ -237,7 +243,7 @@ const ShelfRow = memo(function ShelfRow({ row, hitIds, dimming, hiddenId, draggi
   onClick: (e: React.MouseEvent<HTMLElement>, note: LibraryNote) => void;
 }) {
   return (
-    <div className="absolute" style={{ top: row.top, left: UPRIGHT, right: UPRIGHT, height: ROW_H }}>
+    <div className={cn('absolute', row.fiction && 'lib-row-fiction')} style={{ top: row.top, left: UPRIGHT, right: UPRIGHT, height: ROW_H }}>
       <div className="flex items-end" style={{ height: ZONE, marginTop: 16, paddingLeft: PAD, paddingRight: PAD, gap: GAP }}>
         {row.empty && <div className="mb-6 ml-4 font-display text-sm italic text-[hsl(36_30%_60%/0.6)]">An empty shelf.</div>}
         {row.items.map(({ note, look, face }) => {
@@ -265,7 +271,7 @@ const ShelfRow = memo(function ShelfRow({ row, hitIds, dimming, hiddenId, draggi
       <div className="lib-plank-top" />
       <div className="lib-plank-front relative">
         {row.label && (
-          <span className="lib-plate absolute left-6 top-[3px] rounded-[2px] px-3 font-display text-[11px] leading-4 tracking-[0.12em]">
+          <span className={cn('lib-plate absolute left-6 top-[3px] rounded-[2px] px-3 font-display text-[11px] leading-4 tracking-[0.12em]', row.fiction && 'is-fiction')}>
             {row.label} <span className="opacity-60">· {row.count}</span>
           </span>
         )}

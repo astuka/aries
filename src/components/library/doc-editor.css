@@ -1,0 +1,175 @@
+/* The Library's page editor: writing on a sheet of paper, formatted as you type (Google Docs feel, tabletop look). */
+
+.doc-overlay {
+  position: fixed; left: 0; right: 0; z-index: 80;
+  display: flex; flex-direction: column;
+  background:
+    radial-gradient(ellipse at 50% 0%, hsl(36 50% 30% / 0.35), transparent 60%),
+    radial-gradient(ellipse at 50% 40%, hsl(24 30% 9%), hsl(20 30% 4%));
+  overscroll-behavior: none;
+}
+.doc-topbar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px 6px; flex-shrink: 0;
+  color: hsl(var(--brass));
+}
+.doc-topbar-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; letter-spacing: 0.06em; color: hsl(40 40% 82% / 0.85); }
+.doc-done, .doc-save {
+  display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 999px; font-size: 14px; flex-shrink: 0;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.doc-done { border: 1px solid hsl(var(--brass) / 0.55); background: hsl(28 30% 12% / 0.85); color: hsl(var(--brass)); }
+.doc-save { background: hsl(352 44% 34%); color: hsl(40 50% 92%); font-weight: 600; }
+.doc-save:disabled { opacity: 0.6; }
+.doc-done:active, .doc-save:active { transform: translateY(1px) scale(0.98); }
+@media (pointer: coarse) { .doc-done, .doc-save { height: 44px; padding: 0 16px; } }
+
+.doc-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; color: hsl(40 30% 80% / 0.8); }
+.doc-status-dot { width: 7px; height: 7px; border-radius: 999px; background: hsl(140 40% 50%); flex-shrink: 0; }
+.doc-status.is-dirty .doc-status-dot { background: hsl(40 70% 55%); }
+.doc-status.is-saving .doc-status-dot { background: hsl(40 70% 55%); animation: doc-pulse 0.9s ease-in-out infinite; }
+.doc-status.is-conflict .doc-status-dot, .doc-status.is-error .doc-status-dot, .doc-status.is-untitled .doc-status-dot { background: hsl(4 70% 55%); }
+@keyframes doc-pulse { 50% { opacity: 0.3; } }
+@media (max-width: 520px) { .doc-overlay .doc-status > .opacity-60 { display: none; } }
+
+/* Toolbar: a parchment strip like a Docs toolbar; scrolls sideways on phones instead of wrapping. */
+.doc-toolbar-wrap { flex-shrink: 0; padding: 0 12px 8px; display: flex; justify-content: center; }
+.doc-toolbar {
+  position: relative; display: flex; align-items: center; gap: 2px; padding: 4px 6px; max-width: 100%;
+  border-radius: 10px; background: hsl(42 40% 92%); color: hsl(var(--paper-ink));
+  box-shadow: 0 1px 0 hsl(0 0% 100% / 0.6) inset, 0 6px 14px -6px hsl(0 0% 0% / 0.7);
+  overflow-x: auto; overflow-y: visible; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.doc-toolbar::-webkit-scrollbar { display: none; }
+.doc-toolbar.is-compact { background: transparent; box-shadow: none; padding: 0; }
+.doc-tb {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; flex-shrink: 0;
+  color: hsl(var(--paper-ink) / 0.85);
+}
+.doc-tb svg { width: 17px; height: 17px; }
+@media (hover: hover) { .doc-tb:hover:not(:disabled) { background: hsl(var(--paper-ink) / 0.08); } }
+.doc-tb.is-active { background: hsl(352 44% 34% / 0.14); color: hsl(352 50% 30%); box-shadow: inset 0 0 0 1px hsl(352 44% 34% / 0.35); }
+.doc-tb:disabled { opacity: 0.3; }
+@media (pointer: coarse) { .doc-tb { width: 44px; height: 44px; } .doc-tb svg { width: 19px; height: 19px; } }
+.doc-tb-sep { width: 1px; height: 20px; margin: 0 4px; background: hsl(var(--paper-ink) / 0.18); flex-shrink: 0; }
+.doc-tb-note { font-size: 12px; padding: 0 8px; opacity: 0.7; font-family: ui-monospace, monospace; }
+.doc-tb-quick { display: none; }
+.doc-style { position: relative; display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; padding-right: 4px; }
+.doc-style select, .doc-chip select {
+  appearance: none; -webkit-appearance: none; background: transparent; border: 0; outline: none; cursor: pointer;
+  font-size: 13px; padding: 4px 18px 4px 8px; margin-right: -16px; border-radius: 6px; color: inherit;
+}
+.doc-style select { height: 32px; min-width: 118px; }
+@media (hover: hover) { .doc-style select:hover { background: hsl(var(--paper-ink) / 0.08); } }
+@media (pointer: coarse) { .doc-style select { height: 44px; } }
+/* Narrow phones: hide rarer buttons so the essentials fit; the style menu still reaches every heading. */
+@media (max-width: 430px) { .doc-tb-extra { display: none; } }
+/* Phones: the toolbar scrolls sideways; fade its right edge so it's clear there is more. */
+@media (max-width: 700px) { .doc-toolbar:not(.is-compact) { mask-image: linear-gradient(90deg, #000 88%, transparent); -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); } }
+
+.doc-linkbox {
+  position: sticky; right: 0; display: flex; align-items: center; gap: 4px; margin-left: 6px; padding: 3px; flex-shrink: 0;
+  background: hsl(42 50% 97%); border-radius: 8px; box-shadow: 0 0 0 1px hsl(var(--paper-ink) / 0.2);
+}
+.doc-linkbox input { width: min(240px, 46vw); height: 30px; padding: 0 8px; font-size: 13px; background: transparent; outline: none; }
+.doc-linkbox button { height: 30px; padding: 0 10px; border-radius: 6px; font-size: 13px; background: hsl(352 44% 34%); color: hsl(40 50% 92%); }
+.doc-linkbox button + button { background: transparent; color: inherit; padding: 0 6px; }
+
+.doc-banner {
+  display: flex; align-items: center; gap: 8px; margin: 0 auto 8px; width: min(816px, calc(100% - 24px)); flex-shrink: 0;
+  padding: 8px 12px; border-radius: 8px; font-size: 13px; line-height: 1.35;
+}
+.doc-banner button { height: 32px; padding: 0 12px; border-radius: 6px; font-size: 13px; flex-shrink: 0; background: hsl(0 0% 100% / 0.85); color: hsl(20 30% 15%); }
+@media (pointer: coarse) { .doc-banner button { height: 44px; } }
+.doc-banner.is-conflict, .doc-banner.is-error { background: hsl(8 60% 88%); color: hsl(6 60% 22%); box-shadow: inset 0 0 0 1px hsl(6 60% 40% / 0.4); }
+.doc-banner.is-info { background: hsl(42 40% 88%); color: hsl(var(--paper-ink)); }
+
+/* The page */
+.doc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 4px 12px 32px; }
+.doc-page {
+  position: relative; margin: 0 auto; width: min(816px, 100%); min-height: calc(100% - 8px);
+  padding: 56px 80px 96px; border-radius: 2px;
+  background: hsl(42 46% 95%); color: hsl(var(--paper-ink));
+  box-shadow: 0 1px 0 hsl(0 0% 100% / 0.6) inset, 0 24px 48px -20px hsl(0 0% 0% / 0.9), 0 2px 6px hsl(0 0% 0% / 0.4);
+}
+.doc-page::after { /* paper tooth */
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0.22; mix-blend-mode: multiply;
+  background: radial-gradient(circle at 18% 22%, hsl(36 30% 70% / 0.25), transparent 40%), radial-gradient(circle at 82% 78%, hsl(30 30% 70% / 0.2), transparent 45%);
+}
+@media (max-width: 900px) { .doc-page { padding: 40px 48px 80px; } }
+@media (max-width: 600px) { .doc-scroll { padding: 0 0 24px; } .doc-page { padding: 22px 20px 64px; border-radius: 0; } }
+
+.doc-meta { position: relative; z-index: 1; margin-bottom: 18px; padding-bottom: 10px; border-bottom: 1px solid hsl(var(--paper-ink) / 0.16); }
+.doc-title {
+  width: 100%; background: transparent; outline: none; border: 0;
+  font-family: var(--font-display); font-size: 30px; line-height: 1.15; letter-spacing: 0.02em; color: hsl(var(--paper-ink));
+}
+.doc-title::placeholder, .doc-tags::placeholder { color: hsl(var(--paper-ink) / 0.35); }
+.doc-meta-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: hsl(var(--paper-ink) / 0.7); }
+.doc-chip { position: relative; display: inline-flex; align-items: center; border-radius: 999px; padding-right: 6px; box-shadow: inset 0 0 0 1px hsl(var(--paper-ink) / 0.22); flex-shrink: 0; }
+.doc-chip select { height: 28px; }
+@media (pointer: coarse) { .doc-chip select { height: 40px; } }
+.doc-tags { flex: 1; min-width: 0; background: transparent; outline: none; border: 0; font-style: italic; height: 28px; }
+@media (pointer: coarse) { .doc-tags { height: 40px; } }
+
+.doc-content { position: relative; z-index: 1; }
+.doc-markdown {
+  position: relative; z-index: 1; display: block; width: 100%; min-height: 60vh; resize: none; outline: none; border: 0; background: transparent;
+  font-family: ui-monospace, 'JetBrains Mono', monospace; font-size: 14px; line-height: 1.6; color: hsl(var(--paper-ink));
+}
+
+/* Inline (desk) layout */
+.doc-inline { display: flex; flex-direction: column; min-height: 100%; }
+.doc-inline-bar {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 6px 4px; background: hsl(var(--paper)); border-bottom: 1px solid hsl(var(--paper-edge));
+  color: hsl(var(--paper-ink));
+}
+.doc-inline-bar .doc-status { color: hsl(var(--paper-ink) / 0.7); }
+.doc-inline-bar .doc-done { border-color: hsl(352 44% 34% / 0.5); background: hsl(352 44% 34%); color: hsl(40 50% 92%); }
+.doc-inline-page { width: 100%; max-width: 48rem; margin: 0 auto; }
+.doc-inline .doc-banner { width: 100%; max-width: 48rem; }
+
+/* The text itself (ProseMirror). Same voice as the book pages. */
+.doc-prose {
+  outline: none; min-height: 50vh; caret-color: hsl(352 60% 34%);
+  font-family: 'Alegreya', serif; font-size: 17px; line-height: 1.6; color: hsl(var(--paper-ink)); overflow-wrap: anywhere;
+  -webkit-user-select: text; user-select: text;
+}
+.doc-prose > * + * { margin-top: 0.75em; }
+.doc-prose h1, .doc-prose h2, .doc-prose h3, .doc-prose h4, .doc-prose h5, .doc-prose h6 { font-family: var(--font-display); letter-spacing: 0.03em; line-height: 1.2; color: hsl(352 46% 28%); }
+.doc-prose h1 { font-size: 1.7rem; margin-top: 1.1em; }
+.doc-prose h2 { font-size: 1.35rem; margin-top: 1em; }
+.doc-prose h3 { font-size: 1.12rem; margin-top: 0.9em; }
+.doc-prose h4, .doc-prose h5, .doc-prose h6 { font-size: 1rem; }
+.doc-prose > :first-child { margin-top: 0; }
+.doc-prose strong { font-weight: 700; }
+.doc-prose a { color: hsl(352 50% 34%); text-decoration: underline; text-underline-offset: 2px; }
+.doc-prose ul { list-style: disc; padding-left: 1.4em; }
+.doc-prose ol { list-style: decimal; padding-left: 1.7em; }
+.doc-prose li > p { margin: 0; }
+.doc-prose li + li { margin-top: 0.15em; }
+.doc-prose ul[data-type='taskList'] { list-style: none; padding-left: 0.2em; }
+.doc-prose ul[data-type='taskList'] li { display: flex; gap: 0.5em; align-items: flex-start; }
+.doc-prose ul[data-type='taskList'] li > label { margin-top: 0.3em; }
+.doc-prose ul[data-type='taskList'] li > div { flex: 1; }
+.doc-prose input[type='checkbox'] { accent-color: hsl(352 46% 40%); width: 1em; height: 1em; }
+.doc-prose blockquote { border-left: 3px solid hsl(var(--paper-ink) / 0.3); padding-left: 0.9em; font-style: italic; color: hsl(var(--paper-ink) / 0.82); }
+.doc-prose code { font-family: ui-monospace, 'JetBrains Mono', monospace; font-size: 0.82em; background: hsl(38 30% 82% / 0.7); padding: 0.05em 0.3em; border-radius: 3px; }
+.doc-prose pre { background: hsl(40 28% 84%); border-left: 3px solid hsl(352 40% 40% / 0.6); padding: 0.6em 0.8em; border-radius: 3px; white-space: pre-wrap; }
+.doc-prose pre code { background: none; padding: 0; font-size: 13px; }
+.doc-prose hr { border: 0; height: 1.6em; text-align: center; margin: 1.1em 0; cursor: pointer; }
+.doc-prose hr::after { content: '❦'; color: hsl(var(--paper-ink) / 0.55); font-size: 1.1em; }
+.doc-prose hr.ProseMirror-selectednode { outline: 2px solid hsl(352 44% 34% / 0.4); border-radius: 4px; }
+.doc-prose table { border-collapse: collapse; font-size: 14px; display: block; overflow-x: auto; max-width: 100%; }
+.doc-prose th, .doc-prose td { border: 1px solid hsl(var(--paper-ink) / 0.22); padding: 0.25em 0.5em; vertical-align: top; min-width: 3em; }
+.doc-prose th { font-family: var(--font-display); background: hsl(40 30% 86% / 0.6); }
+.doc-prose ::selection { background: hsl(205 70% 70% / 0.45); }
+.doc-prose p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder); float: left; height: 0; pointer-events: none; color: hsl(var(--paper-ink) / 0.38); font-style: italic;
+}
+/* Fiction: printed-novel paragraphs (indented, no gaps), chapter heads centred. */
+.doc-prose.is-novel { font-size: 18px; line-height: 1.62; }
+.doc-prose.is-novel > p + p { margin-top: 0; text-indent: 1.5em; }
+.doc-prose.is-novel > h1 { text-align: center; letter-spacing: 0.14em; margin: 1.6em 0 0.9em; }
+.doc-prose.is-novel > h2 { text-align: center; margin: 1.3em 0 0.7em; }
+@media (max-width: 600px) { .doc-prose { font-size: 17px; } .doc-prose.is-novel { font-size: 17px; } .doc-title { font-size: 26px; } }
