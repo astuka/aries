@@ -16,6 +16,7 @@ import {
 } from './model';
 import { PlayingCard, CardBack, suitStyle } from './playing-card';
 import { useDice, makeDie, DieGlyph, DIE_SIZE, type DieKind, type DieState } from './dice';
+import { useMedia, TOUCH_QUERY } from './use-media';
 
 export type TableHandle = {
   draw: (deck?: string) => void;
@@ -30,10 +31,14 @@ type Drag = { id: string; x: number; y: number; tilt: number; over: Zone };
 type Ghost = { key: number; card: DeckCard; from: { x: number; y: number; r: number }; to: { x: number; y: number }; kind: 'done' | 'archive' | 'return' };
 
 const SPRING = { type: 'spring' as const, stiffness: 420, damping: 30, mass: 0.8 };
-const LEFT_COL = 176;
-const RIGHT_COL = 214;
-const TOP = 64;
-const HAND_H = 150;
+// Desktop / iPad table geometry: blank stack column on the left, trays on the right.
+const WIDE = { left: 176, right: 214, top: 64, hand: 150, pile: PILE_SCALE };
+// Phone geometry: decks are a horizontal scroll row under the top bar, the hand spans the width and
+// the trays only appear (as edge drop zones) while a card is lifted.
+const PHONE = { left: 0, right: 0, top: 60, hand: 132, pile: 0.56 };
+export const PHONE_TABLE_W = 640;
+/** Pointer travel before a press becomes a drag (a finger wobbles more than a mouse). */
+const dragSlop = (pointerType: string) => (pointerType === 'mouse' ? 5 : 9);
 
 function sameZone(a: Zone, b: Zone) {
   if (!a || !b) return a === b;
@@ -53,6 +58,7 @@ export const Table = forwardRef<TableHandle, {
   const { contexts } = useUser();
   const { toast } = useToast();
   const reduced = !!useReducedMotion();
+  const touch = useMedia(TOUCH_QUERY);
 
   const tableRef = useRef<HTMLDivElement>(null);
   const doneRef = useRef<HTMLDivElement>(null);
@@ -61,11 +67,17 @@ export const Table = forwardRef<TableHandle, {
   const [size, setSize] = useState({ w: 1200, h: 800 });
   const bounds = useRef(size);
   bounds.current = size;
+  const compact = size.w < PHONE_TABLE_W;
+  const G = compact ? PHONE : WIDE;
+  const geo = useRef(G);
+  geo.current = G;
 
   const [ts, setTs] = useState<TableState>(() => loadTable(storageKey));
   useEffect(() => { const t = setTimeout(() => saveTable(storageKey, ts), 250); return () => clearTimeout(t); }, [ts, storageKey]);
 
   const [drag, setDrag] = useState<Drag | null>(null);
+  const [pressed, setPressed] = useState<string | null>(null); // finger down, not moved yet: lift a little
+  const pressTimer = useRef<number | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [ghosts, setGhosts] = useState<Ghost[]>([]);
   const [fresh, setFresh] = useState<Set<string>>(new Set());
@@ -116,10 +128,13 @@ export const Table = forwardRef<TableHandle, {
 
   const handPos = useCallback((i: number, n: number) => {
     const { w, h } = bounds.current;
-    const avail = Math.max(200, w - LEFT_COL - RIGHT_COL - CARD_W);
-    const spacing = n > 1 ? Math.min(96, avail / (n - 1)) : 0;
+    const g = geo.current;
+    const phone = g === PHONE;
+    const avail = phone ? Math.max(120, w - CARD_W - 20) : Math.max(200, w - g.left - g.right - CARD_W);
+    const spacing = n > 1 ? Math.min(phone ? 64 : 96, avail / (n - 1)) : 0;
     const off = i - (n - 1) / 2;
-    return { x: w / 2 + off * spacing, y: h - CARD_H / 2 + 8 + off * off * 1.6, r: off * Math.min(5, 30 / n) };
+    // On a phone the hand sits a little lower (cards peek up from the bottom edge) to leave table room.
+    return { x: w / 2 + off * spacing, y: h - CARD_H / 2 + (phone ? 30 : 8) + off * off * 1.6, r: off * Math.min(5, 30 / n) };
   }, []);
 
   const clampSpot = useCallback((x: number, y: number) => {
@@ -133,7 +148,7 @@ export const Table = forwardRef<TableHandle, {
   }, []);
   const pileCenter = useCallback((deck: string) => {
     const el = pileRefs.current[deck];
-    if (!el) return { x: bounds.current.w / 2, y: TOP + 80 };
+    if (!el) return { x: bounds.current.w / 2, y: geo.current.top + 80 };
     return local(el.getBoundingClientRect());
   }, [local]);
 
@@ -147,7 +162,8 @@ export const Table = forwardRef<TableHandle, {
     if (inside(discardRef.current, 8)) return { type: 'archive' };
     for (const d of latest.current.decks) if (inside(pileRefs.current[d.name], 6)) return { type: 'deck', name: d.name };
     const t = tableRef.current?.getBoundingClientRect();
-    if (t && cy > t.bottom - HAND_H && cx > t.left + LEFT_COL && cx < t.right - RIGHT_COL) return { type: 'hand' };
+    const g = geo.current;
+    if (t && cy > t.bottom - g.hand && cx > t.left + g.left && cx < t.right - g.right) return { type: 'hand' };
     return null;
   }, []);
 
@@ -247,14 +263,22 @@ export const Table = forwardRef<TableHandle, {
   }, []);
   const { dice, throwDie, roll, place } = useDice(initialDice, bounds, onSettle, reduced);
 
-  // Keep dice on the felt after a resize.
+  // Keep dice on the felt after a resize. On a phone, resting dice also stay out of the deck row and
+  // the hand (they would cover cards there): they move into the open felt between the two.
   useEffect(() => {
-    dice.forEach((d) => {
+    const g = geo.current;
+    const bandTop = g.top + 200, bandBottom = size.h - g.hand - 20;
+    dice.forEach((d, i) => {
+      if (d.rolling) return;
       const r = DIE_SIZE[d.kind] / 2;
-      if (!d.rolling && (d.x > size.w - r || d.y > size.h - r)) place(d.kind, Math.min(d.x, size.w - r - 4), Math.min(d.y, size.h - r - 4));
+      if (compact && bandBottom - bandTop > 2 * r && (d.y < bandTop + r || d.y > bandBottom - r)) {
+        place(d.kind, Math.min(size.w - r - 8, size.w * (i === 0 ? 0.36 : 0.62)), (bandTop + bandBottom) / 2 + (i === 0 ? -14 : 18));
+      } else if (d.x > size.w - r || d.y > size.h - r) {
+        place(d.kind, Math.min(d.x, size.w - r - 4), Math.min(d.y, size.h - r - 4));
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [size]);
+  }, [size, compact]);
 
   const randomFrom = useCallback((deck: string) => {
     const d = dice.find((x) => x.kind === 'd20');
@@ -381,20 +405,39 @@ export const Table = forwardRef<TableHandle, {
   }), [draw, pull, randomFrom, roll, ts.activeDeck]);
 
   // ---------- pointer: cards ----------
-  const dragRef = useRef<{ id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; lx: number; lt: number; vx: number } | null>(null);
+  const dragRef = useRef<{ id: string; pid: number; sx: number; sy: number; ox: number; oy: number; moved: boolean; lx: number; lt: number; vx: number; slop: number } | null>(null);
+  const clearPress = () => {
+    if (pressTimer.current) { clearTimeout(pressTimer.current); pressTimer.current = null; }
+    setPressed(null);
+  };
 
   const onCardDown = (e: RPointerEvent<HTMLDivElement>, id: string) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    if (dragRef.current && dragRef.current.pid !== e.pointerId && dragRef.current.moved) return; // a second finger while dragging
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = currentPos(id);
-    dragRef.current = { id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, lx: e.clientX, lt: performance.now(), vx: 0 };
+    const pid = e.pointerId;
+    dragRef.current = { id, pid, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, lx: e.clientX, lt: performance.now(), vx: 0, slop: dragSlop(e.pointerType) };
+    // Safety net: if the element loses the pointerup (re-render, capture lost), forget the press anyway.
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== pid) return;
+      window.removeEventListener('pointerup', end, true); window.removeEventListener('pointercancel', end, true);
+      setTimeout(() => { if (dragRef.current?.pid === pid && !dragRef.current.moved) { dragRef.current = null; clearPress(); } }, 0);
+    };
+    window.addEventListener('pointerup', end, true); window.addEventListener('pointercancel', end, true);
+    // Press-and-hold feel on touch: the card lifts under the finger before it moves.
+    if (e.pointerType !== 'mouse') {
+      if (pressTimer.current) clearTimeout(pressTimer.current);
+      pressTimer.current = window.setTimeout(() => { pressTimer.current = null; if (dragRef.current?.id === id && !dragRef.current.moved) setPressed(id); }, 110);
+    }
   };
   const onCardMove = (e: RPointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
-    if (!d) return;
+    if (!d || d.pid !== e.pointerId) return;
     const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
-    if (!d.moved && Math.hypot(dx, dy) < 5) return;
+    if (!d.moved && Math.hypot(dx, dy) < d.slop) return;
+    if (!d.moved) clearPress();
     d.moved = true;
     const now = performance.now();
     const inst = (e.clientX - d.lx) / Math.max(1, now - d.lt);
@@ -407,14 +450,16 @@ export const Table = forwardRef<TableHandle, {
   };
   const onCardUp = (e: RPointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
+    if (d && d.pid !== e.pointerId) return;
     dragRef.current = null;
+    clearPress();
     try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* already released */ }
     if (!d) return;
     const card = allCards.get(d.id);
     if (!card) { setDrag(null); return; }
     if (!d.moved) {
       setDrag(null);
-      setSelected((s) => (s === d.id ? null : d.id));
+      if (e.type !== 'pointercancel') setSelected((s) => (s === d.id ? null : d.id));
       return;
     }
     const pos = { x: d.ox + (e.clientX - d.sx), y: d.oy + (e.clientY - d.sy), r: drag?.tilt ?? 0 };
@@ -502,11 +547,12 @@ export const Table = forwardRef<TableHandle, {
       <motion.div
         key={id}
         data-card-id={id}
-        className={`deck-free ${dragging ? 'is-lifted' : ''} ${inHand ? 'in-hand' : ''} ${selected === id ? 'is-selected' : ''} ${isHi(id) ? 'is-hit' : ''}`}
+        className={`deck-free ${dragging ? 'is-lifted' : ''} ${pressed === id && !dragging ? 'is-pressed' : ''} ${inHand ? 'in-hand' : ''} ${selected === id ? 'is-selected' : ''} ${isHi(id) ? 'is-hit' : ''}`}
         style={{ zIndex: dragging ? 5000 : inHand ? 2000 + z : 100 + z, touchAction: 'none' }}
-        initial={s0 ? { x: s0.x - CARD_W / 2, y: s0.y - CARD_H / 2, rotate: 0, scale: PILE_SCALE } : false}
-        animate={{ x: x - CARD_W / 2, y: y - CARD_H / 2, rotate: dragging ? drag!.tilt : target.r, scale: dragging ? 1.08 : 1 }}
+        initial={s0 ? { x: s0.x - CARD_W / 2, y: s0.y - CARD_H / 2, rotate: 0, scale: G.pile } : false}
+        animate={{ x: x - CARD_W / 2, y: y - CARD_H / 2, rotate: dragging ? drag!.tilt : target.r, scale: dragging ? 1.08 : pressed === id ? 1.05 : 1 }}
         transition={dragging || reduced ? { duration: 0 } : SPRING}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => onCardDown(e, id)}
         onPointerMove={onCardMove}
         onPointerUp={onCardUp}
@@ -519,18 +565,21 @@ export const Table = forwardRef<TableHandle, {
   };
 
   return (
-    <div ref={tableRef} className="deck-felt absolute inset-0 overflow-clip select-none"
+    <div ref={tableRef} className={`deck-felt deck-table absolute inset-x-0 top-0 overflow-clip select-none ${compact ? 'is-compact' : ''}`}
       onPointerDown={() => setSelected(null)}>
-      {/* Blank cards: write a new one */}
-      <button type="button" className="deck-blank-stack tactile" style={{ left: 24, top: TOP + 6 }} onClick={onAddCard}
-        onPointerDown={(e) => e.stopPropagation()} title="Write a new card (N)">
-        <span className="deck-blank-card" /><span className="deck-blank-card" /><span className="deck-blank-card deck-blank-top">
-          <PenLine className="h-5 w-5" /><span className="font-display text-sm">Write a card</span>
-        </span>
-      </button>
+      {/* Blank cards: write a new one (on a phone the top bar's pen button does this) */}
+      {!compact && (
+        <button type="button" className="deck-blank-stack tactile" style={{ left: 24, top: G.top + 6 }} onClick={onAddCard}
+          onPointerDown={(e) => e.stopPropagation()} title="Write a new card (N)">
+          <span className="deck-blank-card" /><span className="deck-blank-card" /><span className="deck-blank-card deck-blank-top">
+            <PenLine className="h-5 w-5" /><span className="font-display text-sm">Write a card</span>
+          </span>
+        </button>
+      )}
 
-      {/* Deck piles */}
-      <div className="absolute flex flex-wrap content-start gap-x-5 gap-y-9" style={{ left: LEFT_COL + 10, right: RIGHT_COL + 10, top: TOP }}>
+      {/* Deck piles: a wrapping grid on the table, a horizontal scroll row on a phone */}
+      <div className={compact ? 'deck-pile-row absolute flex flex-nowrap items-start gap-x-4' : 'absolute flex flex-wrap content-start gap-x-5 gap-y-9'}
+        style={compact ? { left: 0, right: 0, top: G.top } : { left: G.left + 10, right: G.right + 10, top: G.top }}>
         {decks.map((d) => {
           const pile = piles[d.name] ?? [];
           const suit = suitFor(d.name);
@@ -546,7 +595,7 @@ export const Table = forwardRef<TableHandle, {
                 tabIndex={0}
                 aria-label={`${d.name} deck, ${pile.length} cards. Click to draw.`}
                 className={`deck-pile ${hot ? 'is-hot' : ''} ${pile.length ? '' : 'is-empty'} ${shuffling === d.name ? 'is-shuffling' : ''} ${ts.activeDeck === d.name ? 'is-active' : ''} ${hits ? 'is-hit' : ''}`}
-                style={{ width: CARD_W * PILE_SCALE, height: CARD_H * PILE_SCALE }}
+                style={{ width: CARD_W * G.pile, height: CARD_H * G.pile }}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => draw(d.name)}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); draw(d.name); } }}
@@ -556,7 +605,7 @@ export const Table = forwardRef<TableHandle, {
                 ) : (
                   Array.from({ length: Math.min(pile.length, 5) }).map((_, i, arr) => (
                     <div key={i} className="deck-pile-layer" style={{ transform: `translate(${-(arr.length - 1 - i) * 1.5}px, ${(arr.length - 1 - i) * 2}px)`, ['--i' as string]: i } as React.CSSProperties}>
-                      <div style={{ width: CARD_W, height: CARD_H, transform: `scale(${PILE_SCALE})`, transformOrigin: 'top left' }}>
+                      <div style={{ width: CARD_W, height: CARD_H, transform: `scale(${G.pile})`, transformOrigin: 'top left' }}>
                         <CardBack deck={d.name} />
                       </div>
                     </div>
@@ -592,21 +641,33 @@ export const Table = forwardRef<TableHandle, {
         )}
       </div>
 
-      {/* Trays */}
-      <div ref={doneRef} className={`deck-tray deck-tray--done ${over?.type === 'done' ? 'is-hot' : ''}`} style={{ right: 22, top: TOP + 6 }}>
-        <Check className="h-7 w-7" /><span className="font-display">Done</span>
-        <small>drop to complete</small>
-        <AnimatePresence>{trayFlash?.which === 'done' && <motion.i key={trayFlash.key} className="deck-tray-stamp" initial={{ opacity: 0.9, scale: 0.4 }} animate={{ opacity: 0, scale: 1.6 }} transition={{ duration: 0.7 }} />}</AnimatePresence>
-      </div>
-      <div ref={discardRef} className={`deck-tray deck-tray--discard ${over?.type === 'archive' ? 'is-hot' : ''}`} style={{ right: 22, top: TOP + 186 }}>
-        <Archive className="h-6 w-6" /><span className="font-display">Discard</span>
-        <small>archive (undoable)</small>
-        <AnimatePresence>{trayFlash?.which === 'archive' && <motion.i key={trayFlash.key} className="deck-tray-stamp" initial={{ opacity: 0.9, scale: 0.4 }} animate={{ opacity: 0, scale: 1.6 }} transition={{ duration: 0.7 }} />}</AnimatePresence>
-      </div>
+      {/* Trays. On a phone they slide in from the edges only while a card is lifted (or one is flying in). */}
+      <AnimatePresence>
+        {(!compact || drag || ghosts.some((g) => g.kind !== 'return')) && (
+          <motion.div key="done" ref={doneRef} className={`deck-tray deck-tray--done ${compact ? 'is-edge' : ''} ${over?.type === 'done' ? 'is-hot' : ''}`}
+            style={compact ? { left: 0, top: G.top + 178, bottom: G.hand + 24 } : { right: 22, top: G.top + 6 }}
+            initial={compact && !reduced ? { x: -130, opacity: 0 } : false} animate={{ x: 0, opacity: 1, scale: over?.type === 'done' ? 1.05 : 1 }} exit={compact && !reduced ? { x: -130, opacity: 0 } : undefined}
+            transition={{ type: 'spring', stiffness: 520, damping: 34 }}>
+            <Check className="h-7 w-7" /><span className="font-display">Done</span>
+            <small>{compact ? 'drop to finish' : 'drop to complete'}</small>
+            <AnimatePresence>{trayFlash?.which === 'done' && <motion.i key={trayFlash.key} className="deck-tray-stamp" initial={{ opacity: 0.9, scale: 0.4 }} animate={{ opacity: 0, scale: 1.6 }} transition={{ duration: 0.7 }} />}</AnimatePresence>
+          </motion.div>
+        )}
+        {(!compact || drag || ghosts.some((g) => g.kind !== 'return')) && (
+          <motion.div key="discard" ref={discardRef} className={`deck-tray deck-tray--discard ${compact ? 'is-edge' : ''} ${over?.type === 'archive' ? 'is-hot' : ''}`}
+            style={compact ? { right: 0, top: G.top + 178, bottom: G.hand + 24 } : { right: 22, top: G.top + 186 }}
+            initial={compact && !reduced ? { x: 130, opacity: 0 } : false} animate={{ x: 0, opacity: 1, scale: over?.type === 'archive' ? 1.05 : 1 }} exit={compact && !reduced ? { x: 130, opacity: 0 } : undefined}
+            transition={{ type: 'spring', stiffness: 520, damping: 34 }}>
+            <Archive className="h-6 w-6" /><span className="font-display">Discard</span>
+            <small>{compact ? 'archive' : 'archive (undoable)'}</small>
+            <AnimatePresence>{trayFlash?.which === 'archive' && <motion.i key={trayFlash.key} className="deck-tray-stamp" initial={{ opacity: 0.9, scale: 0.4 }} animate={{ opacity: 0, scale: 1.6 }} transition={{ duration: 0.7 }} />}</AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Hand rail */}
-      <div className={`deck-hand-zone ${over?.type === 'hand' ? 'is-hot' : ''}`} style={{ left: LEFT_COL, right: RIGHT_COL, height: HAND_H }}>
-        {hand.length === 0 && <span className="font-display">Your hand · click a deck or press D to draw</span>}
+      <div className={`deck-hand-zone ${over?.type === 'hand' ? 'is-hot' : ''}`} style={{ left: G.left, right: G.right, height: G.hand }}>
+        {hand.length === 0 && <span className="font-display">{touch ? 'Your hand · tap a deck to draw' : 'Your hand · click a deck or press D to draw'}</span>}
       </div>
 
       {/* Free cards: table then hand */}
@@ -617,7 +678,7 @@ export const Table = forwardRef<TableHandle, {
       {ghosts.map((g) => (
         <motion.div key={g.key} className="deck-free deck-ghost" style={{ zIndex: 4000 }}
           initial={{ x: g.from.x - CARD_W / 2, y: g.from.y - CARD_H / 2, rotate: g.from.r, scale: 1, opacity: 1 }}
-          animate={{ x: g.to.x - CARD_W / 2, y: g.to.y - CARD_H / 2, rotate: g.kind === 'archive' ? 32 : g.kind === 'done' ? -6 : 0, scale: g.kind === 'return' ? PILE_SCALE : 0.5, opacity: g.kind === 'return' ? [1, 1, 0] : [1, 1, 0] }}
+          animate={{ x: g.to.x - CARD_W / 2, y: g.to.y - CARD_H / 2, rotate: g.kind === 'archive' ? 32 : g.kind === 'done' ? -6 : 0, scale: g.kind === 'return' ? G.pile : 0.5, opacity: g.kind === 'return' ? [1, 1, 0] : [1, 1, 0] }}
           transition={{ duration: g.kind === 'return' ? 0.38 : 0.55, ease: [0.2, 0.8, 0.2, 1] }}
           onAnimationComplete={() => setGhosts((gs) => gs.filter((x) => x.key !== g.key))}>
           <PlayingCard card={g.card} faceUp={g.kind !== 'return'} />
@@ -626,7 +687,14 @@ export const Table = forwardRef<TableHandle, {
 
       {/* Selected card toolbar */}
       {selCard && selPos && !drag && (
-        <div className="deck-card-tools" style={{ left: selPos.x, top: selInHand ? selPos.y - CARD_H / 2 - 54 : selPos.y + CARD_H / 2 + 10, zIndex: 6000 }}
+        <div className="deck-card-tools" style={{
+          // In the hand the selected card rises 34px (CSS), so the tools sit above it; on the table they
+          // go below the card unless that would run off the felt. Clamped so they never leave the screen.
+          left: Math.min(Math.max(selPos.x, 136), size.w - 136),
+          top: selInHand ? selPos.y - CARD_H / 2 - 34 - (compact ? 62 : 54)
+            : selPos.y + CARD_H / 2 + 70 > size.h ? selPos.y - CARD_H / 2 - 62 : selPos.y + CARD_H / 2 + 10,
+          zIndex: 6000,
+        }}
           onPointerDown={(e) => e.stopPropagation()}>
           <button type="button" onClick={() => complete(selCard, selPos)} title="Done"><Check className="h-4 w-4" />{selCard.repeatable ? '+1' : 'Done'}</button>
           {selCard.kind === 'todo' && <button type="button" onClick={() => archive(selCard, selPos)} title="Archive"><Archive className="h-4 w-4" /></button>}
@@ -669,9 +737,11 @@ export const Table = forwardRef<TableHandle, {
         )}
       </AnimatePresence>
 
-      <div className="deck-legend" style={{ left: 22, bottom: 14 }}>
-        <Layers className="h-3.5 w-3.5" /> D draw · R roll · / search · N new · L list
-      </div>
+      {!compact && !touch && (
+        <div className="deck-legend" style={{ left: 22, bottom: 14 }}>
+          <Layers className="h-3.5 w-3.5" /> D draw · R roll · / search · N new · L list
+        </div>
+      )}
     </div>
   );
 });

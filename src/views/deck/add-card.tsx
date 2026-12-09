@@ -7,6 +7,7 @@ import { useUser } from '@/hooks/use-user';
 import type { Todo } from '@/lib/types';
 import { GENERAL, HABITS, suitFor } from './model';
 import { suitStyle } from './playing-card';
+import { useMedia, PHONE_QUERY } from './use-media';
 
 const LEVELS = ['low', 'medium', 'high'] as const;
 const DIFFS = ['easy', 'medium', 'hard'] as const;
@@ -28,7 +29,19 @@ export function AddCard({ deckNames, initialDeck, onClose, onCreated }: {
   const [priority, setPriority] = useState<Todo['priority']>('medium');
   const [difficulty, setDifficulty] = useState<Todo['difficulty']>('easy');
   const titleRef = useRef<HTMLTextAreaElement>(null);
+  const phone = useMedia(PHONE_QUERY);
   useEffect(() => { titleRef.current?.focus(); }, []);
+  // iOS: the on-screen keyboard covers the bottom of the layout viewport; lift the sheet above it.
+  const [kb, setKb] = useState(0);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const fn = () => setKb(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    fn();
+    vv.addEventListener('resize', fn);
+    vv.addEventListener('scroll', fn);
+    return () => { vv.removeEventListener('resize', fn); vv.removeEventListener('scroll', fn); };
+  }, []);
 
   const chosen = newDeck.trim() || deck;
   const { icon: Icon } = suitFor(chosen);
@@ -49,11 +62,11 @@ export function AddCard({ deckNames, initialDeck, onClose, onCreated }: {
   };
 
   return (
-    <div className="deck-modal-scrim" onPointerDown={onClose}>
+    <div className="deck-modal-scrim" onPointerDown={onClose} style={kb > 40 ? { paddingBottom: kb } : undefined}>
       <motion.form
         className="deck-write-card"
         style={suitStyle(chosen)}
-        initial={{ opacity: 0, y: 40, rotate: -4, scale: 0.9 }} animate={{ opacity: 1, y: 0, rotate: -1, scale: 1 }}
+        initial={phone ? { opacity: 0.6, y: 320 } : { opacity: 0, y: 40, rotate: -4, scale: 0.9 }} animate={{ opacity: 1, y: 0, rotate: phone ? 0 : -1, scale: 1 }}
         transition={{ type: 'spring', stiffness: 380, damping: 28 }}
         onPointerDown={(e) => e.stopPropagation()}
         onSubmit={(e) => { e.preventDefault(); save(); }}
@@ -95,7 +108,7 @@ export function AddCard({ deckNames, initialDeck, onClose, onCreated }: {
             ))}
             <span className="ml-1 text-xs capitalize">{priority}</span>
           </div>
-          <span className="deck-write-label ml-4">Difficulty</span>
+          <span className="deck-write-label sm:ml-4">Difficulty</span>
           <div className="deck-pip-picker deck-pip-picker--diff">
             {DIFFS.map((l, i) => (
               <button key={l} type="button" title={l} className={DIFFS.indexOf(difficulty as typeof DIFFS[number]) >= i ? 'on' : ''} onClick={() => setDifficulty(l)} aria-label={`Difficulty ${l}`} />
@@ -109,7 +122,7 @@ export function AddCard({ deckNames, initialDeck, onClose, onCreated }: {
           <span><b>Repeatable</b> · play it as often as you like; it never closes</span>
         </label>
         <div className="flex items-center justify-between pt-1">
-          <span className="text-xs opacity-70">Enter to deal it · Esc to cancel</span>
+          <span className="deck-write-hint text-xs opacity-70">Enter to deal it · Esc to cancel</span>
           <button type="submit" className="deck-write-save font-display">Deal card</button>
         </div>
       </motion.form>

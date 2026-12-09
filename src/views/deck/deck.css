@@ -1,6 +1,14 @@
 /* Deck view: a felt card table. All textures are CSS/inline SVG (no external assets). */
 
-.deck-root { background: hsl(28 22% 9%); }
+.deck-root {
+  background: hsl(28 22% 9%);
+  /* The phone tab bar (app shell) publishes --app-bottom-inset; the home indicator adds the safe area. */
+  --deck-bottom: calc(var(--app-bottom-inset, 0px) + env(safe-area-inset-bottom, 0px));
+  overscroll-behavior: none;
+  touch-action: manipulation; /* no double-tap page zoom anywhere on the table */
+}
+.deck-table { bottom: var(--deck-bottom); touch-action: none; }
+.deck-list-scroll { padding-bottom: calc(64px + var(--deck-bottom)); touch-action: pan-y; }
 
 /* Felt: base colour + light pool + vignette + fine fibre noise (inline SVG turbulence). */
 .deck-felt {
@@ -110,9 +118,14 @@
 }
 
 /* ---------- free cards ---------- */
-.deck-free { position: absolute; left: 0; top: 0; cursor: grab; will-change: transform; }
+.deck-free {
+  position: absolute; left: 0; top: 0; cursor: grab; will-change: transform;
+  -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.deck-free.is-pressed .deck-card-side { box-shadow: 0 16px 24px -10px hsl(0 0% 0% / 0.6), 0 6px 10px -6px hsl(0 0% 0% / 0.5); }
 .deck-free .deck-card-side { box-shadow: 0 2px 3px hsl(0 0% 0% / 0.35), 0 8px 16px -8px hsl(0 0% 0% / 0.6); transition: box-shadow 160ms; }
-.deck-free.in-hand:hover .deck-card { transform: translateY(-34px); }
+@media (hover: hover) { .deck-free.in-hand:hover .deck-card { transform: translateY(-34px); } }
+.deck-free.in-hand.is-selected .deck-card { transform: translateY(-34px); }
 .deck-free.in-hand .deck-card { transition: transform 160ms ease; }
 .deck-free.is-lifted { cursor: grabbing; }
 .deck-free.is-lifted .deck-card-side { box-shadow: 0 30px 40px -12px hsl(0 0% 0% / 0.65), 0 12px 18px -10px hsl(0 0% 0% / 0.5); }
@@ -150,6 +163,11 @@
   transition: opacity 140ms, transform 140ms;
 }
 .deck-pile-wrap:hover .deck-pile-tools, .deck-pile-wrap:focus-within .deck-pile-tools { opacity: 1; transform: none; }
+/* Touch: no hover, so the shuffle / random-card buttons are always there (and finger sized). */
+@media (hover: none), (pointer: coarse) {
+  .deck-pile-tools { opacity: 1; transform: none; }
+  .deck-pile:hover { transform: none; }
+}
 .deck-pile-tools button {
   display: flex; align-items: center; justify-content: center; width: 26px; height: 22px; border-radius: 6px;
   color: hsl(var(--paper)); background: hsl(160 30% 6% / 0.7);
@@ -286,4 +304,79 @@
 @media (prefers-reduced-motion: reduce) {
   .deck-card-inner, .deck-free.in-hand .deck-card, .deck-pile, .deck-tray { transition: none !important; }
   .deck-pile.is-shuffling .deck-pile-layer { animation: none !important; }
+}
+
+
+/* ================= touch + phone ================= */
+.deck-pile, .deck-die, .deck-tray { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.deck-search input { font-size: 16px; } /* >= 16px or iOS Safari zooms the page on focus */
+.deck-search input::-webkit-search-cancel-button { display: none; }
+.deck-topbtn.on { background: hsl(var(--brass)); color: hsl(var(--paper-ink)); }
+.deck-search-close { display: grid; place-items: center; width: 36px; height: 36px; margin-right: -8px; border-radius: 999px; }
+
+@media (max-width: 899px) {
+  .deck-count-long, .deck-schedule-long { display: none; }
+}
+@media (hover: none), (pointer: coarse) {
+  .deck-pile-tools button { width: 40px; height: 34px; }
+  .deck-topbtn, .deck-schedule-link { height: 44px; min-width: 44px; justify-content: center; }
+  .deck-mode button { height: 40px; min-width: 42px; justify-content: center; }
+  .deck-card-tools > button, .deck-card-tools > a, .deck-edit-btn button { height: 44px; min-width: 44px; }
+  .deck-edit-btn button { height: 44px !important; width: 44px !important; }
+  .deck-search-results button { min-height: 44px; }
+  .deck-legend { display: none; }
+  .deck-chip { height: 36px; padding: 0 12px; font-size: 14px; }
+  .deck-chip-input { font-size: 16px; width: 130px; }
+  .deck-pip-picker { gap: 10px; }
+  .deck-pip-picker button { width: 22px; height: 22px; }
+  .deck-pip-picker--diff button { width: 14px; height: 26px; }
+  .deck-write-close { width: 44px; height: 44px; right: 4px; top: 4px; display: grid; place-items: center; }
+  .deck-write-save { min-height: 46px; padding: 0 22px; }
+}
+
+/* Phone: compact top bar, scroll-row decks, edge trays, bottom-sheet card writer. */
+.deck-topbar.is-phone { left: 12px; right: 12px; top: calc(6px + env(safe-area-inset-top, 0px)); height: 48px; padding: 0 2px; gap: 6px; }
+.deck-topbar.is-phone > div:last-child { gap: 6px; }
+.deck-table.is-compact { box-shadow: inset 0 0 0 6px hsl(26 38% 17%), inset 0 0 0 7px hsl(36 40% 30% / 0.6), inset 0 0 60px 6px hsl(0 0% 0% / 0.5); }
+.deck-topbar.is-phone h1 { font-size: 22px; }
+.deck-topbar.is-phone .deck-topbtn, .deck-topbar.is-phone .deck-schedule-link { padding: 0 10px; }
+.deck-search.is-row {
+  position: absolute; left: 0; right: 0; top: calc(100% + 6px); width: auto; height: 46px; padding: 0 14px;
+  background: hsl(160 30% 7% / 0.92);
+}
+.deck-search.is-row .deck-search-results { max-height: 55dvh; overflow-y: auto; }
+
+.deck-pile-row {
+  padding: 8px 16px 6px; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; overscroll-behavior-x: contain;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; scroll-padding: 0 16px;
+  mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
+}
+.deck-pile-row::-webkit-scrollbar { display: none; }
+.deck-pile-row .deck-pile-wrap { flex-shrink: 0; scroll-snap-align: start; gap: 4px; }
+.deck-pile-row .deck-pile-label { font-size: 12.5px; max-width: 96px; }
+.deck-pile-row .deck-pile-label .font-display { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-pile-row .deck-pile-tools { position: static; opacity: 1; transform: none; }
+.deck-pile-row .deck-pile-tools button { width: 38px; height: 34px; }
+.deck-pile-row .deck-empty-note { flex-shrink: 0; max-width: 280px; }
+
+.deck-tray.is-edge {
+  width: 92px; height: auto; border-radius: 0 16px 16px 0; z-index: 4800; gap: 6px; padding: 10px 6px; text-align: center;
+  box-shadow: inset 0 0 0 3px hsl(var(--brass-dark)), inset 0 0 0 5px hsl(26 40% 10%), inset 0 10px 24px hsl(0 0% 0% / 0.65), 0 10px 30px -8px hsl(0 0% 0% / 0.7);
+}
+.deck-tray--discard.is-edge { border-radius: 16px 0 0 16px; }
+.deck-tray.is-edge small { font-size: 10.5px; line-height: 1.2; }
+.deck-tray--done.is-edge { transform-origin: left center; }
+.deck-tray--discard.is-edge { transform-origin: right center; }
+
+@media (max-width: 639px) {
+  .deck-modal-scrim { align-items: flex-end; }
+  .deck-write-card {
+    width: 100%; max-height: calc(100% - 24px); overflow-y: auto; border-radius: 18px 18px 0 0;
+    padding: 20px 18px calc(18px + var(--deck-bottom)); gap: 14px;
+  }
+  .deck-write-hint { display: none; }
+  .deck-write-row { align-items: flex-start; }
+  .deck-write-label { min-width: 100%; }
+  .deck-write-repeat { padding: 12px; }
+  .deck-write-repeat input { width: 22px; height: 22px; }
 }

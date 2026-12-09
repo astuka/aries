@@ -51,7 +51,7 @@ export function TokenFace({ todo, variant, date, lifted, ghost, done, overdue }:
           </div>
         )}
       </div>
-      {variant === 'chip' && timed && d && <span className="shrink-0 text-[10.5px] tabular-nums opacity-70">{timeLabel(d)}</span>}
+      {variant === 'chip' && timed && d && <span className="sched-chip-time shrink-0 text-[10.5px] tabular-nums opacity-70">{timeLabel(d)}</span>}
       {isRecurring(todo.recurrence) && <Repeat className="h-3 w-3 shrink-0 opacity-60" aria-label="recurring" />}
       {done && <Check className="h-3 w-3 shrink-0" />}
     </div>
@@ -65,7 +65,7 @@ export function EventToken({ item, todo, variant, source = 'grid', onOpen, class
 }) {
   const t = item?.todo ?? todo!;
   const key = item?.key ?? `${source}:${t.id}`;
-  const { drag, begin, settled } = useDrag();
+  const { drag, begin, settled, arming } = useDrag();
   const reduce = useReducedMotion();
   const draggable = !item || (!item.ghost && !item.done);
   const lifting = drag && drag.ghostKey === key;
@@ -77,7 +77,7 @@ export function EventToken({ item, todo, variant, source = 'grid', onOpen, class
       role="button"
       tabIndex={-1}
       aria-label={t.title}
-      className={cn('sched-token-wrap', draggable ? 'cursor-grab touch-none' : 'cursor-pointer', lifting && 'sched-token-hole', className)}
+      className={cn('sched-token-wrap', draggable ? 'sched-draggable cursor-grab' : 'cursor-pointer', lifting && 'sched-token-hole', arming === key && 'sched-token-arming', className)}
       style={style}
       initial={landing && !reduce ? { scale: 1.14, y: -10 } : false}
       animate={{ scale: 1, y: 0 }}
@@ -88,9 +88,15 @@ export function EventToken({ item, todo, variant, source = 'grid', onOpen, class
         const open = (r: DOMRect) => onOpen(t, r, item);
         if (draggable) begin(e, t, { source, itemKey: key, onClick: open });
         else {
+          // Ghosts only open details, and only on a real tap (not the end of a scroll or swipe).
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          const upOnce = () => { window.removeEventListener('pointerup', upOnce); open(r); };
-          window.addEventListener('pointerup', upOnce);
+          const x0 = e.clientX, y0 = e.clientY, pid = e.pointerId;
+          const done = (ev: PointerEvent) => {
+            if (ev.pointerId !== pid) return;
+            window.removeEventListener('pointerup', done); window.removeEventListener('pointercancel', done);
+            if (ev.type === 'pointerup' && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 10) open(r);
+          };
+          window.addEventListener('pointerup', done); window.addEventListener('pointercancel', done);
         }
       }}
     >
