@@ -328,7 +328,7 @@ export async function findTodo(ctx: Ctx, id: string) {
 }
 
 // ---------- library (notes) ----------
-const NOTE_KINDS = ['note', 'doc', 'reference', 'skill', 'log'] as const;
+const NOTE_KINDS = ['note', 'doc', 'reference', 'skill', 'log', 'fiction'] as const;
 const LINK_TYPES = ['todo', 'node', 'note', 'url'] as const;
 const NOTE_COLS = 'id,slug,title,body,kind,tags,context,visibility,source,pinned,archived_at,created_at,updated_at,updated_by,version';
 
@@ -589,7 +589,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'add_note',
     title: 'Add a note',
-    description: 'Save a note to the Library. kind: note (default; facts, decisions), doc (longer brief), reference (links, specs, lookups), skill (an agent procedure), log (dated record; use update_note append to extend). Give it tags so it can be found, and a short slug when other notes or agents will refer to it. Private by default.',
+    description: 'Save a note to the Library. kind: note (default; facts, decisions), doc (longer brief), reference (links, specs, lookups), skill (an agent procedure), log (dated record; use update_note append to extend), fiction (Jacob\'s stories/manuscripts; top shelf, ordered by a shortlist-N tag). Give it tags so it can be found, and a short slug when other notes or agents will refer to it. Private by default.',
     inputSchema: obj({
       title: S.str('Title'),
       body: S.str('Markdown body'),

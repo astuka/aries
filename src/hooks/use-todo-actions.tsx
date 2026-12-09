@@ -7,6 +7,13 @@ import { addDays, format } from 'date-fns';
 import { nextDueDate as nextDue, isRepeatable, isScheduledRecurrence } from '@/lib/recurrence';
 import { calculateTodoStreak, calculateStreakGoldBonus, calculateStreakHealthPenalty, calculatePuntBreakBonus } from '@/lib/streak-utils';
 import type { Todo } from '@/lib/types';
+import { getDeckConfig, isFunContext } from '@/views/deck/deck-config';
+
+/** Cards in the Deck's Fun pile (the Fun context plus any context merged into it) pay no gold:
+ *  fun is what gold is spent on (drawing a Fun card costs gold in the Deck view). */
+export function paysNoGold(todo: Pick<Todo, 'context'>): boolean {
+    return isFunContext(getDeckConfig(), todo.context);
+}
 
 export function useTodoActions() {
     const { updateTodo, deleteTodo } = useTodos();
@@ -20,7 +27,7 @@ export function useTodoActions() {
         const now = new Date().toISOString();
         const times = (todo.timesCompleted ?? 0) + 1;
         updateTodo(todo.id, { timesCompleted: times, completedAt: now, completed: false, atomicCompleted: false });
-        const gold = !opts.atomic && todo.difficulty ? REWARD_CONFIG.gold_count[todo.difficulty] : 0;
+        const gold = !opts.atomic && todo.difficulty && !paysNoGold(todo) ? REWARD_CONFIG.gold_count[todo.difficulty] : 0;
         if (gold) updateGold(gold);
         logActivity({
             type: 'todo',
@@ -82,7 +89,8 @@ export function useTodoActions() {
             return;
         };
 
-        const baseGoldAmount = REWARD_CONFIG.gold_count[todo.difficulty];
+        const funCard = paysNoGold(todo);
+        const baseGoldAmount = funCard ? 0 : REWARD_CONFIG.gold_count[todo.difficulty];
         const xpAmount = REWARD_CONFIG.xp[todo.difficulty];
 
         // Calculate streak bonuses
@@ -185,7 +193,7 @@ export function useTodoActions() {
             });
 
             // Create reward message with streak bonuses
-            let rewardMessage = `You earned ${totalGoldAwarded} Gold`;
+            let rewardMessage = funCard ? 'Fun card: no gold for fun' : `You earned ${totalGoldAwarded} Gold`;
             if (currentStreak > 0) {
                 const streakBonus = goldAmount - baseGoldAmount;
                 rewardMessage += ` (${streakBonus} bonus from ${currentStreak} streak!)`;

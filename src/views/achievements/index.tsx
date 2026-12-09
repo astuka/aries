@@ -1,30 +1,46 @@
-// Achievements: an FTB-Quests-style quest map for long-horizon strategy nodes (goal / skills / tasks
-// of the Star Map). Chapters = skill branches. Routines and habits live in the Factory view.
+// Achievements: an FTB-Quests-style quest map for the Star Map: goal, skills (chapters), tasks, and every
+// routine/habit that is not a Factory machine (onFactory). Edit mode = a labelled toolbar: Move (drag),
+// Link, Unlink, Add (type + shape picker); the quest book carries Delete (archived, with undo).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Map as MapIcon, List, Pencil, Move, Spline, Plus, Check, Crown, Layers, HelpCircle } from 'lucide-react';
+import { Map as MapIcon, List, Pencil, Move, Spline, Plus, Check, Crown, Layers, HelpCircle, Unlink } from 'lucide-react';
 import type { SkillNode, SkillNodeStatus } from '@/lib/types';
-import { currentParam } from '@/lib/app-nav';
+import { currentParam, navigate } from '@/lib/app-nav';
+import { isOnFloor } from '@/lib/node-status';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { firstFreeCell } from '../factory/layout';
 import { useToast } from '@/hooks/use-toast';
 import { ToastAction } from '@/components/ui/toast';
 import { useQuestOps } from './use-quest-ops';
-import { ChapterMap } from './chapter-map';
+import { ChapterMap, type EditTool } from './chapter-map';
 import { QuestBook } from './quest-book';
 import { QuestIcon } from './icons';
 import { QuestTileArt } from './quest-tile';
 import {
-  ALL_ID, STATE_STYLE, buildModel, stateText, defaultShape, isComplete, layoutChapter, progressOf,
-  type Chapter, type Line, type Pos, type QuestState,
+  ALL_ID, STATE_STYLE, buildModel, stateText, defaultShape, isComplete, layoutChapter, progressOf, allFrame,
+  type Chapter, type Line, type Pos, type QuestState, type Shape,
 } from './model';
 import { bottomCalc, useFormFactor } from '../skills/mobile';
 import './achievements.css';
 
 type Banner = { key: number; kind: 'quest' | 'chapter'; title: string; node: SkillNode };
+type AddType = 'task' | 'routine' | 'skill' | 'goal';
+const ADD_TYPES: Array<{ id: AddType; label: string; hint: string }> = [
+  { id: 'task', label: 'Task', hint: 'A quest you finish once' },
+  { id: 'routine', label: 'Routine', hint: 'Recurring; starts as a draft (no reset damage). Put it on the Factory from its book.' },
+  { id: 'skill', label: 'Chapter', hint: 'A skill branch: becomes a new chapter feeding the goal' },
+  { id: 'goal', label: 'Goal', hint: 'The final goal (only one per map)' },
+];
+const ADD_LABEL: Record<AddType, string> = { task: 'New quest', routine: 'New routine', skill: 'New chapter', goal: 'Final goal' };
+const SHAPES: Array<Shape | 'auto'> = ['auto', 'square', 'hex', 'circle', 'diamond'];
 const STAR_UNITS_PER_CELL = 40; // Star Map units per grid cell when placing brand-new quests
 const LIST_ORDER: QuestState[] = ['in_progress', 'available', 'blocked', 'draft', 'locked', 'continuous', 'too_vague', 'on_hold', 'complete'];
 
 export function AchievementsView() {
-  const { api, run, complete, setStatus } = useQuestOps();
+  const { api, run, complete, setStatus, uncheck } = useQuestOps();
   const { nodes, edges, isLoading } = api;
   const { toast } = useToast();
   const model = useMemo(() => buildModel(nodes, edges), [nodes, edges]);
@@ -35,17 +51,28 @@ export function AchievementsView() {
 
   const [mode, setMode] = useState<'map' | 'list'>('map');
   const [edit, setEdit] = useState(false);
-  const [tool, setTool] = useState<'move' | 'link'>('move');
+  const [tool, setToolRaw] = useState<EditTool>('move');
+  const [addType, setAddType] = useState<AddType>('task');
+  const [addShape, setAddShape] = useState<Shape | 'auto'>('auto');
+  const [pendingDelete, setPendingDelete] = useState<SkillNode | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   const [burst, setBurst] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
-  const editable = edit && chapter.id !== ALL_ID;
+  const editable = edit && mode === 'map';
+  const setTool = useCallback((t: EditTool) => { setToolRaw(t); setLinkFrom(null); }, []);
   const ff = useFormFactor();
   const [legendOpen, setLegendOpen] = useState(false);
 
   const positions = useMemo(() => layoutChapter(chapter, nodes, chapter.id !== ALL_ID, model.prereqs), [chapter, nodes, model.prereqs]);
+  // All chapter <-> Star Map units (edits in All write x/y back, so All stays the Star Map)
+  const allFr = useMemo(() => allFrame(model.chapters[0].questIds, nodes), [model.chapters, nodes]);
+  const freezeAll = useCallback((): Array<{ id: string; data: Partial<SkillNode> }> => {
+    if (allFr.frozen || !model.goalId) return [];
+    return [{ id: model.goalId, data: { questAllScale: allFr.scale } }];
+  }, [allFr, model.goalId]);
+  const allToStar = useCallback((p: Pos) => ({ x: Math.round(allFr.ox + p.x / allFr.scale), y: Math.round(allFr.oy + p.y / allFr.scale) }), [allFr]);
 
   // Deep link: ?view=achievements&node=<id>
   const deepLinked = useRef(false);
@@ -115,12 +142,14 @@ export function AchievementsView() {
     const e = edges[edgeId];
     if (!e) return;
     api.deleteEdge(edgeId);
+    // name the direction the map shows (stored edge direction is mixed)
+    const [dep, pre] = model.prereqs[e.target]?.includes(e.source) ? [e.target, e.source] : [e.source, e.target];
     toast({
       title: 'Dependency removed',
-      description: `${nodes[e.source]?.label ?? '?'} no longer requires ${nodes[e.target]?.label ?? '?'}.`,
+      description: `${nodes[dep]?.label ?? '?'} no longer requires ${nodes[pre]?.label ?? '?'}.`,
       action: <ToastAction altText="Undo" onClick={() => run((a) => a.addEdge(e.source, e.target))}>Undo</ToastAction>,
     });
-  }, [api, edges, nodes, run, toast]);
+  }, [api, edges, nodes, run, toast, model.prereqs]);
 
   const onLineClick = useCallback((l: Line) => {
     if (l.edgeId) removeEdge(l.edgeId);
@@ -135,6 +164,13 @@ export function AchievementsView() {
   const onLinkClick = useCallback((id: string) => {
     if (!linkFrom) { setLinkFrom(id); return; }
     if (linkFrom === id) { setLinkFrom(null); return; }
+    if (tool === 'unlink') {
+      const e = directEdge(linkFrom, id);
+      if (e) removeEdge(e.id);
+      else toast({ title: 'Not directly linked', description: 'Those two are not joined by a line of their own (a dashed line runs through a Factory routine).' });
+      setLinkFrom(null);
+      return;
+    }
     if (directEdge(linkFrom, id)) toast({ title: 'Already connected' });
     else {
       const pre = linkFrom;
@@ -144,7 +180,7 @@ export function AchievementsView() {
       toast({ title: 'Dependency added', description: `${nodes[id]?.label} now requires ${nodes[pre]?.label}.` });
     }
     setLinkFrom(null);
-  }, [linkFrom, directEdge, api, nodes, toast, run]);
+  }, [linkFrom, directEdge, api, nodes, toast, run, tool, removeEdge]);
 
   const onFlip = useCallback((dependent: string, prereq: string) => {
     // currently `dependent` requires `prereq`; make it the other way round
@@ -152,25 +188,90 @@ export function AchievementsView() {
   }, [api, nodes]);
 
   const onMove = useCallback((id: string, pos: Pos) => {
-    api.updateNodes(bake(positions, { [id]: pos }));
-  }, [api, bake, positions]);
+    if (chapter.id === ALL_ID) api.updateNodes([...freezeAll(), { id, data: allToStar(pos) }]);
+    else api.updateNodes(bake(positions, { [id]: pos }));
+  }, [api, bake, positions, chapter.id, freezeAll, allToStar]);
 
-  const createAt = useCallback((pos: Pos) => {
-    if (chapter.id === ALL_ID) return;
-    const hub = chapter.hubId ? nodes[chapter.hubId] : null;
-    const id = api.addNode('task', Math.round((hub?.x ?? 0) + pos.x * STAR_UNITS_PER_CELL), Math.round((hub?.y ?? 0) + pos.y * STAR_UNITS_PER_CELL), 'New quest');
+  const createAt = useCallback((pos: Pos, override?: AddType) => {
+    const type = override ?? addType;
+    const list = Object.values(nodes);
+    const goal = model.goalId ? nodes[model.goalId] : null;
+    if (type === 'goal' && goal) {
+      toast({ title: 'There is already a final goal', description: `“${goal.label}” is the goal; a map has one. Add a Chapter or a Task instead.` });
+      return;
+    }
+    const inAll = chapter.id === ALL_ID;
+    const hub = !inAll && chapter.hubId ? nodes[chapter.hubId] : null;
+    const star = inAll ? allToStar(pos) : { x: Math.round((hub?.x ?? 0) + pos.x * STAR_UNITS_PER_CELL), y: Math.round((hub?.y ?? 0) + pos.y * STAR_UNITS_PER_CELL) };
+    // parent: tasks/routines feed their chapter hub (in All: the nearest chapter hub); chapters feed the goal
+    let parent: SkillNode | null = null;
+    if (type === 'skill') parent = goal;
+    else if (type !== 'goal') {
+      parent = hub;
+      if (!inAll && !hub) {
+        // Unsorted (no hub): feed the nearest quest on this map so the new node is never orphaned
+        const near = Object.entries(positions).sort(([, a], [, b]) => Math.hypot(a.x - pos.x, a.y - pos.y) - Math.hypot(b.x - pos.x, b.y - pos.y))[0];
+        parent = near ? nodes[near[0]] ?? null : goal;
+      }
+      if (inAll) {
+        const skills = list.filter((n) => n.type === 'skill');
+        parent = skills.sort((a, b) => Math.hypot(a.x - star.x, a.y - star.y) - Math.hypot(b.x - star.x, b.y - star.y))[0] ?? goal;
+      }
+    }
+    const extra: Partial<SkillNode> = {
+      ...(addShape !== 'auto' ? { questShape: addShape } : {}),
+      // new tasks/routines start parked as drafts: never surprise reset damage
+      ...(type === 'task' || type === 'routine' ? { status: 'draft' as const } : {}),
+      ...(type === 'routine' ? { onFactory: false } : {}),
+      ...(!inAll && (type === 'task' || type === 'routine') ? { questX: pos.x, questY: pos.y } : {}),
+      ...((type === 'task' || type === 'routine') && parent?.type === 'skill' ? { questChapter: parent.id } : {}),
+    };
+    const id = api.addNode(type, star.x, star.y, ADD_LABEL[type], extra);
     if (!id) return;
-    const baked = bake(positions);
+    const patches = inAll ? freezeAll() : type === 'task' || type === 'routine' ? bake(positions) : [];
     // One follow-up save carries everything: the patch is applied locally, then addEdge persists the
     // whole tree (separate rapid upserts can land out of order and drop the edge).
-    const patchUpdates = [...baked, { id, data: { status: 'draft' as const, questX: pos.x, questY: pos.y, ...(hub ? { questChapter: hub.id } : {}) } }];
     run(
-      (a) => a.updateNodes(patchUpdates, hub ? { skipPersist: true } : undefined),
-      (a) => { if (hub) a.addEdge(id, hub.id); }, // Miro convention: source = prerequisite (the new quest feeds the hub)
+      (a) => { if (patches.length) a.updateNodes(patches, parent ? { skipPersist: true } : undefined); },
+      (a) => { if (parent) a.addEdge(id, parent.id); }, // Miro convention: source = prerequisite (the new node feeds its parent)
     );
+    if (type === 'skill' && !inAll) {
+      setChapterId(id);
+      toast({ title: 'New chapter', description: 'Rename it in the quest book, then add quests to it.' });
+    }
     setSelected(id);
-    setFocus({ id, n: Date.now() });
-  }, [chapter, nodes, api, bake, positions, run]);
+    if (type !== 'skill' || inAll) setFocus({ id, n: Date.now() });
+  }, [addType, addShape, nodes, model.goalId, chapter, api, bake, positions, run, toast, allToStar, freezeAll]);
+
+  const confirmDelete = useCallback(async () => {
+    const n = pendingDelete;
+    setPendingDelete(null);
+    if (!n) return;
+    setSelected(null);
+    const a = await api.archiveNode(n.id);
+    if (!a) return;
+    toast({
+      title: `Deleted “${n.label}”`,
+      description: a.archiveId ? 'A copy is kept in the archive.' : 'Undo is available for a moment.',
+      action: <ToastAction altText="Undo delete" onClick={() => { api.restoreArchivedNode(a); setSelected(n.id); }}>Undo</ToastAction>,
+    });
+  }, [pendingDelete, api, toast]);
+
+  const toFactory = useCallback((n: SkillNode) => {
+    api.mutateNodes((ns) => {
+      const me = ns[n.id];
+      if (!me) return ns;
+      const taken = new Set(Object.values(ns).filter(isOnFloor).map((x) => `${x.factoryX},${x.factoryY}`));
+      const cell = firstFreeCell(taken, { col: 0, row: 0 });
+      return { ...ns, [n.id]: { ...me, onFactory: true, factoryX: cell.col, factoryY: cell.row, factoryOut: [] } };
+    });
+    setSelected(null);
+    toast({
+      title: 'On the Factory floor',
+      description: `“${n.label}” is a machine now (status and streak unchanged).`,
+      action: <ToastAction altText="Open the Factory" onClick={() => navigate('factory')}>Open</ToastAction>,
+    });
+  }, [api, toast]);
 
   const addQuestNearCentre = useCallback(() => {
     // first free cell spiralling out from the hub
@@ -184,13 +285,18 @@ export function AchievementsView() {
     }
   }, [positions, createAt]);
 
-  // keyboard: Esc, E edit, L list, [ ] chapters
+  // keyboard: Esc, E edit, L list, [ ] chapters; in edit: V move, C link, U unlink, A add, Del delete
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest('input,textarea,select,[contenteditable=true]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t.closest('input,textarea,select,[contenteditable=true],[role=alertdialog]') || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') { if (linkFrom) setLinkFrom(null); else setSelected(null); }
       else if (e.key === 'e') setEdit((v) => !v);
+      else if (edit && (e.key === 'v' || e.key === 'm')) setTool('move');
+      else if (edit && e.key === 'c') setTool('link');
+      else if (edit && e.key === 'u') setTool('unlink');
+      else if (edit && e.key === 'a') setTool('add');
+      else if (edit && (e.key === 'Delete' || e.key === 'Backspace') && selected && nodes[selected] && nodes[selected].type !== 'goal') { e.preventDefault(); setPendingDelete(nodes[selected]); }
       else if (e.key === 'l') setMode((m) => (m === 'map' ? 'list' : 'map'));
       else if (e.key === '[' || e.key === ']') {
         const i = model.chapters.findIndex((c) => c.id === chapter.id);
@@ -200,7 +306,7 @@ export function AchievementsView() {
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [linkFrom, model.chapters, chapter.id]);
+  }, [linkFrom, model.chapters, chapter.id, edit, selected, nodes, setTool]);
   useEffect(() => { if (!edit) setLinkFrom(null); }, [edit]);
 
   const sel = selected ? nodes[selected] : null;
@@ -217,9 +323,11 @@ export function AchievementsView() {
       onUpdate={(patch) => api.updateNode(sel.id, patch)}
       onStatus={(s) => doStatus(sel, s)}
       onComplete={() => doComplete(sel)}
-      onReopen={() => setStatus(sel, 'in_progress')}
+      onReopen={() => (sel.type === 'routine' || sel.type === 'habit' ? uncheck(sel) : setStatus(sel, 'in_progress'))}
       onUnlink={(other) => onUnlink(sel.id, other)}
       onFlip={onFlip}
+      onDelete={sel.type === 'goal' ? undefined : () => setPendingDelete(sel)}
+      onToFactory={sel.type === 'routine' ? () => toFactory(sel) : undefined}
     />
   );
 
@@ -287,18 +395,13 @@ export function AchievementsView() {
             </div>
           </div>
           <div className={`ml-auto flex items-center justify-end gap-2 ${ff.narrow ? 'flex-nowrap' : 'flex-wrap'}`}>
-            {edit && mode === 'map' && chapter.id !== ALL_ID && (
-              <div className="flex items-center gap-1 rounded-md border border-[#4a3f2c] bg-[#16120e] p-0.5">
-                <ToolBtn on={tool === 'move'} onClick={() => setTool('move')} title="Move quests (drag, snaps to grid)"><Move className="h-4 w-4" /> <span className="q-btn-label">Move</span></ToolBtn>
-                <ToolBtn on={tool === 'link'} onClick={() => { setTool('link'); setLinkFrom(null); }} title="Connect: click the prerequisite, then the quest it unlocks"><Spline className="h-4 w-4" /> <span className="q-btn-label">Connect</span></ToolBtn>
-                <ToolBtn on={false} onClick={addQuestNearCentre} title="Add a quest to this chapter (or double-click the grid)"><Plus className="h-4 w-4" /> <span className="q-btn-label">Quest</span></ToolBtn>
-              </div>
-            )}
             <div className="flex items-center gap-1 rounded-md border border-[#4a3f2c] bg-[#16120e] p-0.5">
               <ToolBtn on={mode === 'map'} onClick={() => setMode('map')} title="Map (L)"><MapIcon className="h-4 w-4" /></ToolBtn>
               <ToolBtn on={mode === 'list'} onClick={() => setMode('list')} title="List (L)"><List className="h-4 w-4" /></ToolBtn>
             </div>
-            <ToolBtn on={edit} onClick={() => setEdit((v) => !v)} title="Edit mode (E)" bordered><Pencil className="h-4 w-4" /> <span className={edit ? 'q-btn-label' : ''}>{edit ? 'Editing' : 'Edit'}</span></ToolBtn>
+            <ToolBtn on={edit} onClick={() => setEdit((v) => !v)} title={edit ? 'Finish editing (E)' : 'Edit the map: move, link, add and delete quests (E)'} bordered testId="edit-toggle">
+              {edit ? <Check className="h-4 w-4" /> : <Pencil className="h-4 w-4" />} <span>{edit ? 'Done' : 'Edit map'}</span>
+            </ToolBtn>
             {ff.narrow && <ToolBtn on={legendOpen} onClick={() => setLegendOpen((v) => !v)} title="Legend" bordered><HelpCircle className="h-4 w-4" /></ToolBtn>}
           </div>
         </header>
@@ -307,14 +410,16 @@ export function AchievementsView() {
             <Legend />
           </div>
         )}
-        {edit && mode === 'map' && (
-          <div className={`mb-2 px-1 text-[#c9b48a] ${ff.narrow ? 'text-[12px] leading-snug' : 'text-xs'}`}>
-            {chapter.id === ALL_ID
-              ? `The All chapter mirrors the Star Map layout. Pick a chapter ${ff.narrow ? 'above' : 'on the left'} to arrange its quests.`
-              : tool === 'link'
-                ? linkFrom ? `Now ${tap.toLowerCase()} the quest that requires “${nodes[linkFrom]?.label}”. ${ff.coarse ? 'Tap it again to cancel.' : 'Esc cancels.'}` : `${tap} the prerequisite quest first, then the quest it unlocks. ${tap} a line to remove it.`
-                : ff.coarse ? 'Drag quests with a finger (snaps to the grid). Double-tap empty grid or use + Quest to add one. Tap a line to remove it.' : 'Drag quests to arrange them (snaps to the grid). Double-click empty grid to add a quest. Click a line to remove a dependency.'}
-          </div>
+        {edit && mode === 'list' && (
+          <div className="mb-2 px-1 text-xs text-[#c9b48a]">Switch to the map <MapIcon className="inline h-3 w-3" /> to move, link and add quests. Open a quest to delete it.</div>
+        )}
+        {editable && (
+          <EditToolbar
+            narrow={ff.narrow} tool={tool} setTool={setTool} addType={addType} setAddType={setAddType}
+            addShape={addShape} setAddShape={setAddShape}
+            onAddNow={addQuestNearCentre}
+            hint={editHint({ tool, tap, coarse: ff.coarse, linkFrom: linkFrom ? nodes[linkFrom]?.label ?? '' : null, addType, all: chapter.id === ALL_ID })}
+          />
         )}
 
         <div className="relative min-h-0 flex-1">
@@ -323,7 +428,7 @@ export function AchievementsView() {
           ) : chapter.questIds.length === 0 ? (
             <div className="q-panel flex h-full flex-col items-center justify-center gap-2 rounded-xl text-muted-foreground">
               <p>No quests here yet.</p>
-              {chapter.id !== ALL_ID && <button className="tactile rounded-md border border-[#4a3f2c] px-3 py-1.5 text-sm text-[#ecdcb8]" onClick={() => { setEdit(true); addQuestNearCentre(); }}>Add the first quest</button>}
+              {chapter.id !== ALL_ID && <button className="tactile rounded-md border border-[#4a3f2c] px-3 py-1.5 text-sm text-[#ecdcb8]" onClick={() => { setEdit(true); createAt({ x: -5, y: 0 }, 'task'); }}>Add the first quest</button>}
             </div>
           ) : mode === 'map' ? (
             <ChapterMap
@@ -346,6 +451,23 @@ export function AchievementsView() {
       </main>
       {/* phones / iPad portrait: the quest book is a bottom sheet over the whole view */}
       {ff.sheet && <AnimatePresence>{book}</AnimatePresence>}
+      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(o) => { if (!o) setPendingDelete(null); }}>
+        <AlertDialogContent className="aries-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{pendingDelete?.label}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDelete?.type === 'skill'
+                ? 'This chapter hub and its links are removed; its quests stay on the map (they move to whichever chapter they still connect to, or Unsorted). '
+                : `The ${pendingDelete?.type === 'routine' ? 'routine' : pendingDelete?.type === 'habit' ? 'habit' : 'quest'} and its links are removed from the map. `}
+              A copy goes to the archive and you can undo right after.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void confirmDelete()} className="bg-[#b3261e] text-white hover:bg-[#931d17]" data-testid="confirm-delete">Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -463,16 +585,114 @@ function QuestList({ chapter, model, nodes, onOpen, onComplete }: {
   );
 }
 
-function ToolBtn({ on, onClick, title, children, bordered }: { on: boolean; onClick: () => void; title: string; children: React.ReactNode; bordered?: boolean }) {
+function ToolBtn({ on, onClick, title, children, bordered, testId }: { on: boolean; onClick: () => void; title: string; children: React.ReactNode; bordered?: boolean; testId?: string }) {
   return (
     <button
       onClick={onClick}
       title={title}
+      data-testid={testId}
+      aria-pressed={on}
       className={`q-btn flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors ${bordered ? 'border border-[#4a3f2c]' : ''}`}
       style={{ background: on ? 'hsl(var(--view-accent))' : bordered ? '#16120e' : 'transparent', color: on ? '#1d1509' : '#e4d3ac' }}
     >
       {children}
     </button>
+  );
+}
+
+function editHint({ tool, tap, coarse, linkFrom, addType, all }: {
+  tool: EditTool; tap: string; coarse: boolean; linkFrom: string | null; addType: AddType; all: boolean;
+}) {
+  const t = tap.toLowerCase();
+  const allNote = all ? ' In All, moves also move the node on the Star Map.' : '';
+  if (tool === 'link') {
+    return linkFrom != null
+      ? `Now ${t} the quest that requires “${linkFrom}”. ${coarse ? 'Tap it again to cancel.' : 'Esc cancels.'}`
+      : `${tap} the prerequisite first, then the quest it unlocks.`;
+  }
+  if (tool === 'unlink') {
+    return linkFrom != null
+      ? `Now ${t} the other end of the link to remove. ${coarse ? 'Tap it again to cancel.' : 'Esc cancels.'}`
+      : `${tap} a line to remove it, or ${t} two linked quests one after the other.`;
+  }
+  if (tool === 'add') {
+    const what = ADD_TYPES.find((a) => a.id === addType)?.label.toLowerCase() ?? 'quest';
+    return `${tap} an empty spot on the grid to place a new ${what} there (or use Add now). It joins ${addType === 'skill' ? 'the goal as a new chapter' : all ? 'the nearest chapter' : 'this chapter'}.`;
+  }
+  return `${coarse ? 'Drag a quest with your finger' : 'Drag a quest'} to move it (snaps to the grid). ${tap} a quest to open its book: Delete is under Complete. ${tap} a line to remove a link.${allNote}`;
+}
+
+const TOOL_DEFS: Array<{ id: EditTool; label: string; key: string; icon: React.ReactNode; title: string }> = [
+  { id: 'move', label: 'Move', key: 'V', icon: <Move className="h-4 w-4" />, title: 'Move / select: drag quests, tap to open (V)' },
+  { id: 'link', label: 'Link', key: 'C', icon: <Spline className="h-4 w-4" />, title: 'Link two quests: prerequisite first, then the quest it unlocks (C)' },
+  { id: 'unlink', label: 'Unlink', key: 'U', icon: <Unlink className="h-4 w-4" />, title: 'Remove a link: tap a line or two linked quests (U)' },
+  { id: 'add', label: 'Add', key: 'A', icon: <Plus className="h-4 w-4" />, title: 'Add a new quest / routine / chapter where you tap (A)' },
+];
+
+/** The edit toolbar: always-labelled tools, the Add type + shape picker, and a hint for the active tool. */
+function EditToolbar({ narrow, tool, setTool, addType, setAddType, addShape, setAddShape, onAddNow, hint }: {
+  narrow: boolean; tool: EditTool; setTool: (t: EditTool) => void;
+  addType: AddType; setAddType: (t: AddType) => void; addShape: Shape | 'auto'; setAddShape: (s: Shape | 'auto') => void;
+  onAddNow: () => void; hint: string;
+}) {
+  return (
+    <div className="q-editbar mb-2 rounded-lg border border-[hsl(var(--view-accent)/0.55)] bg-[#16120e] p-1.5 shadow-[0_4px_14px_rgba(0,0,0,.45)]" data-testid="edit-toolbar">
+      <div className="flex items-center gap-1.5">
+        {!narrow && <span className="font-display px-1.5 text-sm view-accent">Edit tools</span>}
+        <div role="toolbar" aria-label="Map editing tools" className={`flex items-stretch gap-1 ${narrow ? 'flex-1' : ''}`}>
+          {TOOL_DEFS.map((d) => {
+            const on = tool === d.id;
+            return (
+              <button
+                key={d.id}
+                onClick={() => setTool(d.id)}
+                title={d.title}
+                aria-pressed={on}
+                data-testid={`tool-${d.id}`}
+                className={`q-tool flex items-center justify-center gap-1.5 rounded-md border px-2.5 transition-colors ${narrow ? 'min-h-12 flex-1 flex-col gap-0.5 px-1 text-[11px]' : 'min-h-9 text-sm pointer-coarse:min-h-11'}`}
+                style={{
+                  background: on ? 'hsl(var(--view-accent))' : '#1f1912',
+                  borderColor: on ? 'hsl(var(--view-accent))' : '#4a3f2c',
+                  color: on ? '#1d1509' : '#ecdcb8',
+                }}
+              >
+                {d.icon}
+                <span>{d.label}</span>
+                {!narrow && <kbd className="hidden rounded border border-current/30 px-1 text-[10px] opacity-60 pointer-fine:inline">{d.key}</kbd>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {tool === 'add' && (
+        <div className={`q-strip mt-1.5 flex items-center gap-x-3 gap-y-1.5 border-t border-[#3a3124] pt-1.5 ${narrow ? '-mx-1.5 flex-nowrap overflow-x-auto px-1.5 text-[12px]' : 'flex-wrap text-xs'}`}>
+          <div className="flex shrink-0 items-center gap-1" role="radiogroup" aria-label="New node type">
+            <span className="mr-0.5 text-muted-foreground">Type</span>
+            {ADD_TYPES.map((t) => (
+              <button key={t.id} role="radio" aria-checked={addType === t.id} title={t.hint} onClick={() => setAddType(t.id)} data-testid={`add-type-${t.id}`}
+                className="q-chip rounded-full border px-2.5 py-1"
+                style={{ borderColor: addType === t.id ? 'hsl(var(--view-accent))' : '#4a3f2c', background: addType === t.id ? 'hsl(var(--view-accent) / 0.25)' : 'transparent', color: '#ecdcb8' }}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex shrink-0 items-center gap-1" role="radiogroup" aria-label="Tile shape">
+            <span className="mr-0.5 text-muted-foreground">Shape</span>
+            {SHAPES.map((s) => (
+              <button key={s} role="radio" aria-checked={addShape === s} title={s === 'auto' ? 'Automatic (by type)' : s} onClick={() => setAddShape(s)}
+                className="q-chip flex h-8 min-w-8 items-center justify-center rounded-md border px-1.5"
+                style={{ borderColor: addShape === s ? 'hsl(var(--view-accent))' : '#4a3f2c', background: addShape === s ? 'hsl(var(--view-accent) / 0.25)' : 'transparent', color: '#ecdcb8' }}>
+                {s === 'auto' ? 'Auto' : <span className={`q-shape-${s} block h-4 w-4`} style={{ background: '#d9c79f' }} />}
+              </button>
+            ))}
+          </div>
+          <button onClick={onAddNow} className="q-chip tactile ml-auto flex shrink-0 items-center gap-1 rounded-md border border-[hsl(var(--view-accent))] px-2.5 py-1 text-[#ecdcb8]" data-testid="add-now">
+            <Plus className="h-3.5 w-3.5" /> Add now
+          </button>
+        </div>
+      )}
+      <div className={`mt-1 px-1 text-[#c9b48a] ${narrow ? 'line-clamp-2 text-[12px] leading-snug' : 'text-xs'}`} data-testid="edit-hint">{hint}</div>
+    </div>
   );
 }
 

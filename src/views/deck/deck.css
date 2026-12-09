@@ -230,7 +230,7 @@
 /* ---------- selected card tools ---------- */
 .deck-card-tools {
   position: absolute; translate: -50% 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px;
-  max-width: 260px; padding: 5px; border-radius: 10px; background: hsl(26 35% 12% / 0.95); box-shadow: var(--shadow-drop);
+  width: max-content; max-width: min(360px, calc(100vw - 16px)); padding: 5px; border-radius: 10px; background: hsl(26 35% 12% / 0.95); box-shadow: var(--shadow-drop);
 }
 .deck-card-tools > button, .deck-card-tools > a, .deck-edit-btn button {
   display: inline-flex; align-items: center; gap: 4px; height: 30px; min-width: 30px; justify-content: center; padding: 0 8px; border-radius: 7px;
@@ -239,27 +239,49 @@
 .deck-card-tools > button:first-child { background: hsl(var(--view-accent)); color: hsl(150 40% 8%); font-weight: 600; }
 .deck-card-tools > button:hover, .deck-card-tools > a:hover, .deck-edit-btn button:hover { background: hsl(var(--brass)); color: hsl(var(--paper-ink)); }
 .deck-edit-btn button { height: 30px !important; width: 30px !important; }
-.deck-card-tools-desc { flex-basis: 100%; max-height: 90px; overflow: auto; padding: 4px 6px 2px; font-size: 12px; color: hsl(var(--paper) / 0.8); white-space: pre-wrap; }
+.deck-card-tools-desc { flex-basis: 100%; max-width: 280px; max-height: 90px; overflow: auto; padding: 4px 6px 2px; font-size: 12px; color: hsl(var(--paper) / 0.8); white-space: pre-wrap; }
 
-/* ---------- dice ---------- */
-.deck-die { position: absolute; cursor: grab; outline: none; }
-.deck-die:active { cursor: grabbing; }
-.deck-die:focus-visible .deck-die-body { filter: drop-shadow(0 0 4px hsl(var(--brass))); }
-.deck-die-shadow { position: absolute; inset: 8%; border-radius: 30%; background: hsl(0 0% 0% / 0.85); filter: blur(5px); }
-.deck-die-body { position: absolute; inset: 0; display: block; filter: drop-shadow(0 1px 0 hsl(0 0% 0% / 0.3)); }
-.deck-d6-body { fill: hsl(42 45% 92%); stroke: hsl(36 30% 62%); stroke-width: 2; }
-.deck-die-gloss { fill: hsl(0 0% 100% / 0.35); }
-.deck-d6-pip { fill: hsl(352 55% 32%); }
-.deck-d20-body { fill: hsl(var(--brass-dark)); stroke: hsl(36 55% 22%); stroke-width: 2; stroke-linejoin: round; }
-.deck-d20-face { fill: hsl(var(--brass)); stroke: hsl(36 55% 26%); stroke-width: 1.5; stroke-linejoin: round; }
-.deck-d20-edge { fill: none; stroke: hsl(36 55% 22% / 0.8); stroke-width: 1.4; }
-.deck-d20-num { font-family: var(--font-display, serif); font-weight: 700; fill: hsl(28 40% 10%); }
+/* ---------- dice (real 3D bodies; transforms are written by the physics loop) ---------- */
+/* Camera above the middle of the table: dice near the edges show a little of their sides. */
+.deck-dice-layer { position: absolute; inset: 0; z-index: 4500; pointer-events: none; perspective: 1300px; perspective-origin: 50% 45%; }
+.deck-die3d { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; pointer-events: auto; cursor: grab; outline: none;
+  touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; user-select: none; }
+.deck-die3d:active { cursor: grabbing; }
+.deck-die3d-face {
+  position: absolute; left: 0; top: 0; transform-origin: 0 0; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  --shade: 0.2;
+}
+.deck-die3d-face::after { content: ''; position: absolute; inset: 0; border-radius: inherit; clip-path: inherit; background: hsl(28 50% 6%); opacity: var(--shade); pointer-events: none; }
+/* D6: ivory cube, rounded edges, oxblood pips */
+.deck-die3d--d6 .deck-die3d-face {
+  border-radius: 7px;
+  background: radial-gradient(circle at 35% 30%, hsl(44 50% 96%), hsl(40 38% 86%) 70%, hsl(36 30% 74%));
+  box-shadow: inset 0 0 0 1px hsl(36 30% 62% / 0.8), inset 0 0 6px hsl(36 30% 50% / 0.45);
+}
+.deck-pip { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 999px;
+  background: radial-gradient(circle at 40% 35%, hsl(352 50% 42%), hsl(352 60% 22%)); box-shadow: inset 0 1px 1px hsl(0 0% 0% / 0.5); }
+.deck-pip.is-ace { width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; }
+/* D20: brass icosahedron, engraved numbers */
+.deck-die3d-face.is-tri {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  background: linear-gradient(170deg, hsl(42 62% 62%), hsl(36 55% 44%));
+}
+.deck-die3d-num {
+  position: absolute; left: 0; right: 0; translate: 0 -50%; text-align: center; line-height: 1;
+  font-family: var(--font-display, serif); font-weight: 700; font-size: 15px; color: hsl(28 45% 12%);
+  text-shadow: 0 1px 0 hsl(42 70% 75% / 0.6);
+}
+.deck-die3d-shadow { position: absolute; left: 0; top: 0; background: hsl(0 0% 0% / 0.9); filter: blur(6px); pointer-events: none; }
+.deck-die3d:focus-visible .deck-die3d-face { outline: 2px solid hsl(var(--brass)); }
 .deck-roll-chip {
   position: absolute; translate: -50% 0; pointer-events: none; white-space: nowrap; padding: 3px 10px; border-radius: 999px;
   background: hsl(var(--paper)); color: hsl(var(--paper-ink)); box-shadow: var(--shadow-drop); font-size: 14px;
 }
 .deck-roll-chip b { font-size: 18px; margin-left: 2px; }
 .deck-roll-chip small { font-family: inherit; opacity: 0.7; }
+.deck-roll-chip.has-action { pointer-events: auto; display: flex; align-items: center; gap: 6px; }
+.deck-roll-chip button { margin-left: 4px; padding: 2px 10px; border-radius: 999px; font-size: 13px; background: hsl(var(--view-accent)); color: hsl(150 40% 8%); }
+@media (hover: none), (pointer: coarse) { .deck-roll-chip button { min-height: 40px; padding: 0 14px; } }
 
 .deck-legend { position: absolute; z-index: 20; display: flex; align-items: center; gap: 6px; font-size: 12px; color: hsl(var(--paper) / 0.45); }
 .deck-empty-note { padding: 18px 22px; border-radius: 12px; max-width: 360px; }
@@ -308,7 +330,7 @@
 
 
 /* ================= touch + phone ================= */
-.deck-pile, .deck-die, .deck-tray { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.deck-pile, .deck-tray { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .deck-search input { font-size: 16px; } /* >= 16px or iOS Safari zooms the page on focus */
 .deck-search input::-webkit-search-cancel-button { display: none; }
 .deck-topbtn.on { background: hsl(var(--brass)); color: hsl(var(--paper-ink)); }
@@ -348,6 +370,7 @@
 
 .deck-pile-row {
   padding: 8px 16px 6px; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; overscroll-behavior-x: contain;
+  overflow-anchor: none; /* piles arrive after the Fun pile: don't let scroll anchoring chase it to the end */
   scrollbar-width: none; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; scroll-padding: 0 16px;
   mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 22px), transparent 100%);
 }
@@ -379,4 +402,59 @@
   .deck-write-label { min-width: 100%; }
   .deck-write-repeat { padding: 12px; }
   .deck-write-repeat input { width: 22px; height: 22px; }
+}
+
+/* ================= merged piles, Fun pile, carried pile, pile menu ================= */
+.deck-pile { -webkit-user-select: none; user-select: none; }
+.deck-pile-wrap.is-lifted-away .deck-pile { opacity: 0.28; transform: none; }
+.deck-pile-merged { font-size: 11px; padding: 0 5px; border-radius: 999px; color: hsl(var(--paper-ink)); background: hsl(var(--brass) / 0.85); }
+.deck-pile-price {
+  position: absolute; left: -8px; top: -8px; z-index: 3; display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 7px 0 5px;
+  border-radius: 999px; font-size: 12px; font-weight: 700; color: hsl(36 60% 12%);
+  background: radial-gradient(circle at 35% 30%, hsl(46 90% 72%), hsl(40 75% 48%)); box-shadow: 0 2px 4px hsl(0 0% 0% / 0.5), inset 0 0 0 1px hsl(36 70% 30% / 0.6);
+}
+.deck-pile.is-fun::before {
+  content: ''; position: absolute; inset: -5px; border-radius: 12px; pointer-events: none;
+  box-shadow: 0 0 0 1px hsl(44 80% 60% / 0.55), 0 0 16px hsl(44 90% 55% / 0.22);
+}
+.deck-pile-tools button.on { background: hsl(var(--brass)); color: hsl(var(--paper-ink)); }
+.deck-pile-carry {
+  position: absolute; width: calc(128px * 0.78); height: calc(180px * 0.78); translate: -50% -55%; rotate: -4deg; pointer-events: none;
+  filter: drop-shadow(0 26px 22px hsl(0 0% 0% / 0.55));
+}
+.deck-pile-carry .deck-pile-layer { position: absolute; inset: 0; }
+.is-compact .deck-pile-carry { width: calc(128px * 0.56); height: calc(180px * 0.56); }
+.deck-pile-carry-tag {
+  position: absolute; left: 50%; top: calc(100% + 10px); translate: -50% 0; white-space: nowrap; padding: 3px 10px; border-radius: 999px;
+  background: hsl(var(--paper)); color: hsl(var(--paper-ink)); font-size: 13px; box-shadow: var(--shadow-drop);
+}
+.deck-pile-menu {
+  position: absolute; translate: -50% 0; width: min(300px, calc(100% - 24px)); padding: 10px 12px 10px; border-radius: 12px; box-shadow: var(--shadow-drop);
+  color: hsl(var(--paper-ink));
+}
+.deck-pile-menu-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.deck-pile-menu-head button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; opacity: 0.7; }
+.deck-pile-menu-head button:hover { opacity: 1; background: hsl(var(--paper-edge) / 0.5); }
+.deck-pile-menu-rule { display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; line-height: 1.35; padding: 6px 8px; margin-bottom: 6px; border-radius: 8px; background: hsl(44 80% 60% / 0.2); }
+.deck-pile-menu ul { display: flex; flex-direction: column; gap: 2px; }
+.deck-pile-menu li { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 4px; border-radius: 8px; font-size: 14px; }
+.deck-pile-menu li:hover { background: hsl(var(--paper-edge) / 0.35); }
+.deck-pile-menu-suit { color: hsl(var(--suit-h) var(--suit-s) 34%); flex-shrink: 0; }
+.deck-pile-menu li button {
+  display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: 7px; font-size: 12.5px;
+  color: hsl(var(--paper)); background: hsl(26 35% 18%);
+}
+.deck-pile-menu li button:hover { background: hsl(var(--brass)); color: hsl(var(--paper-ink)); }
+.deck-pile-menu-hint { margin-top: 8px; font-size: 11.5px; opacity: 0.6; }
+@media (hover: none), (pointer: coarse) {
+  .deck-pile-menu li { min-height: 46px; }
+  .deck-pile-menu li button { height: 44px; padding: 0 12px; font-size: 14px; }
+  .deck-pile-menu-head button { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .deck-pile-carry { rotate: 0deg; } }
+/* Touch, table layout: three finger-sized tool buttons are wider than a pile; give each pile room. */
+@media (hover: none), (pointer: coarse) {
+  .deck-table:not(.is-compact) .deck-pile-wrap { margin-bottom: 12px; }
+  .deck-table:not(.is-compact) .deck-pile-tools { gap: 3px; }
+  .deck-table:not(.is-compact) .deck-pile-tools button { width: 35px; height: 40px; }
 }

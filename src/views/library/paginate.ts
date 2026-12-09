@@ -1,7 +1,13 @@
 // Split markdown into small blocks that can be measured and packed onto book pages.
 // Big things (long code fences, long lists, long tables, long paragraphs) are cut into page-sized pieces.
 
-export type Block = { md: string; kind: 'heading' | 'item' | 'code' | 'other' | 'title' };
+export type Block = {
+  md: string; kind: 'heading' | 'item' | 'code' | 'other' | 'title';
+  /** A later piece of a paragraph that was cut to fit pages (no first-line indent in novels). */
+  cont?: boolean;
+  /** Character offset of the block in the markdown source (finds the spot when you double-click to edit). */
+  start?: number;
+};
 
 const FENCE = /^\s{0,3}(```+|~~~+)(.*)$/;
 const ITEM = /^\s{0,3}([-*+]|\d{1,9}[.)])\s+/;
@@ -54,7 +60,7 @@ function pushChunk(lines: string[], out: Block[]) {
     return;
   }
   const isPlainPara = !/^\s{0,3}(>|\||<)/.test(first) && !/^\s{4,}/.test(first);
-  if (isPlainPara) { for (const p of splitParagraph(rest.join('\n'))) out.push({ md: p, kind: 'other' }); return; }
+  if (isPlainPara) { splitParagraph(rest.join('\n')).forEach((p, i) => out.push({ md: p, kind: 'other', cont: i > 0 })); return; }
   out.push({ md: rest.join('\n'), kind: 'other' });
 }
 
@@ -97,13 +103,15 @@ export function splitMarkdown(md: string): Block[] {
 
 export type PageContent = { blocks: Block[]; overflow?: boolean; title?: boolean };
 
-/** Greedy pack measured blocks into pages of `pageH`; headings never end a page. */
-export function packPages(blocks: Block[], heights: number[], pageH: number): PageContent[] {
+/** Greedy pack measured blocks into pages of `pageH`; headings never end a page. `breakBefore` starts a new
+ *  page (fiction: every chapter, i.e. top-level heading, opens on a fresh page). */
+export function packPages(blocks: Block[], heights: number[], pageH: number, breakBefore?: (b: Block) => boolean): PageContent[] {
   const pages: PageContent[] = [];
   let cur: Block[] = []; let used = 0;
   const flush = () => { if (cur.length) pages.push({ blocks: cur }); cur = []; used = 0; };
   for (let i = 0; i < blocks.length; i++) {
     const h = heights[i] ?? 0;
+    if (breakBefore && cur.length && breakBefore(blocks[i])) flush();
     if (h > pageH) { flush(); pages.push({ blocks: [blocks[i]], overflow: true }); continue; }
     let need = h;
     // A heading travels with the block after it (unless that block needs a page of its own anyway).
@@ -113,4 +121,12 @@ export function packPages(blocks: Block[], heights: number[], pageH: number): Pa
   }
   flush();
   return pages;
+}
+
+/** Top-level chapter heading (`# ...`), used for fiction page breaks. */
+export const isChapter = (b: Block) => b.kind === 'heading' && /^\s{0,3}#\s+\S/.test(b.md); // empty `#` placeholders don't break pages
+
+/** Headings (h1/h2) for a fiction book's chapter list. */
+export function headingText(md: string) {
+  return md.replace(/^\s{0,3}#{1,6}\s+/, '').replace(/\\([\\`*_{}\[\]()#+\-.!>|~])/g, '$1').replace(/[*_`]/g, '').trim();
 }

@@ -358,9 +358,10 @@ export function ScheduleView() {
 
       <div className="sched-footer flex shrink-0 items-center gap-3 text-[11px] text-muted-foreground">
         {touch ? (
-          <span className="truncate">Hold a task to pick it up · swipe to flip · pinch to zoom</span>
+          <span className="truncate">{zoom === 'day' ? 'Hold a task to pick it up · swipe to flip · pinch to zoom' : `Double-tap a day to open ${zoom === 'month' ? 'its week' : 'it'} · hold a task to pick it up · swipe · pinch`}</span>
         ) : (
           <>
+            {zoom !== 'day' && <span>Double-click a day: {zoom === 'month' ? 'its week' : 'open it'}</span>}
             <span><kbd>←→↑↓</kbd> move</span><span><kbd>M</kbd><kbd>W</kbd><kbd>D</kbd> zoom</span><span><kbd>T</kbd> today</span>
             <span><kbd>Ctrl</kbd>+wheel zoom</span><span><kbd>Ctrl</kbd><kbd>Z</kbd> undo</span><span><kbd>U</kbd> drawer</span>
           </>

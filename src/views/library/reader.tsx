@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { animate, motion, useMotionValue, useReducedMotion, useTransform } from 'motion/react';
-import { ChevronLeft, ChevronRight, LayoutList, Pencil, Pin, PinOff, Rewind, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LayoutList, ListTree, Pencil, Pin, PinOff, Rewind, X } from 'lucide-react';
 import type { LibraryNote } from '@/lib/library';
 import { saveNote } from '@/lib/library';
 import { useToast } from '@/hooks/use-toast';
@@ -8,7 +9,8 @@ import { cn } from '@/lib/utils';
 import { bookLook } from './book-style';
 import { CoverFace } from './book-art';
 import { PAD, PageSheet, usePagination, type PageModel } from './pages';
-import { BookEditor } from './book-editor';
+import { DocEditor } from '@/components/library/doc-editor';
+import { spotAtStartOf, spotFromPoint, useDoubleActivate, type EditSpot } from '@/components/library/edit-spot';
 import { savePage, savedPage } from './data';
 import { useCoarse } from './touch';
 
@@ -57,9 +59,19 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
   pw = Math.round(Math.min(pw, ph * 0.78));
   const bookW = single ? pw : pw * 2;
   const closedX = single ? 0 : -pw / 2;
-  const look = bookLook(note);
 
-  const { pages, measurer } = usePagination(note, pw - 2 * PAD.x, ph - PAD.top - PAD.bottom);
+  // ---- open / close choreography ----
+  const [phase, setPhase] = useState<Phase>('in');
+  const [editing, setEditing] = useState<false | { spot: EditSpot | null }>(startEditing ? { spot: null } : false);
+
+  // While the page editor is open it autosaves often: keep the typeset book on the version you opened (re-setting
+  // a long manuscript on every save would stall typing), and re-paginate once the editor closes.
+  const shown = useRef(note);
+  if (!editing) shown.current = note;
+  const book = shown.current;
+  const look = bookLook(book);
+
+  const { pages, measurer, chapters } = usePagination(book, pw - 2 * PAD.x, ph - PAD.top - PAD.bottom);
   const N = pages?.length ?? 2;
   const views = single ? N : Math.ceil(N / 2);
   const [v, setV] = useState(() => { const p = savedPage(note.id); return single ? p : Math.floor(p / 2); });
@@ -71,9 +83,6 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
     return pages[i] ?? { kind: 'blank', last: i === N && N % 2 === 1 };
   }, [pages, N]);
 
-  // ---- open / close choreography ----
-  const [phase, setPhase] = useState<Phase>('in');
-  const [editing, setEditing] = useState(startEditing);
   const dur = (s: number) => (reduce ? 0 : s);
 
   const initial = useMemo(() => {
@@ -224,12 +233,58 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
     return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
   }, [angle, reduce]);
 
+  // A click on the text waits a moment before turning the page: a second click (double-click / double-tap) means
+  // "write here" instead. Clicks in the margins turn at once.
+  const turnTimer = useRef(0);
+  const cancelPendingTurn = () => { window.clearTimeout(turnTimer.current); turnTimer.current = 0; };
   const pageClick = (e: React.MouseEvent, dir: 1 | -1) => {
     if (performance.now() - swallowClick.current < 350) return;
-    if (window.getSelection()?.toString()) return;
     if ((e.target as HTMLElement).closest('a,button,input,textarea,select')) return;
+    if ((e.target as HTMLElement).closest('.book-prose')) {
+      if (e.detail >= 2 || turnTimer.current) { cancelPendingTurn(); return; }
+      if (window.getSelection()?.toString()) return;
+      turnTimer.current = window.setTimeout(() => { turnTimer.current = 0; if (!window.getSelection()?.toString()) turn(dir); }, 280);
+      return;
+    }
+    if (window.getSelection()?.toString()) return;
     turn(dir);
   };
+  useEffect(() => () => window.clearTimeout(turnTimer.current), []);
+
+  // ---- writing: pencil / E opens the page editor at the page you're reading; double-click opens it at that spot ----
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const openEditor = useCallback((spot: EditSpot | null) => {
+    cancelPendingTurn();
+    // flushSync: the editor mounts and takes focus inside this click/tap, so iOS raises the keyboard.
+    flushSync(() => setEditing({ spot }));
+  }, []);
+  const pageStartSpot = useCallback(() => {
+    const first = pagesRef.current?.querySelector<HTMLElement>('.book-prose .blk[data-start]') ?? null;
+    const start = Number(first?.dataset.start ?? 0);
+    return spotAtStartOf(first, book.body.length ? start / book.body.length : 0);
+  }, [book.body.length]);
+  const editHere = useCallback(() => openEditor(pageStartSpot()), [openEditor, pageStartSpot]);
+  const onDouble = useCallback((x: number, y: number) => {
+    if (phase !== 'open' || editing || flipping.current) return;
+    const prose = document.elementFromPoint(x, y)?.closest<HTMLElement>('.lib-pages .book-prose') ?? null;
+    let spot: EditSpot | null = null;
+    if (prose) {
+      // The reader is user-select:none (swipes); caret hit-testing needs selectable text for a moment.
+      const prev = prose.style.userSelect;
+      prose.style.userSelect = 'text'; prose.style.setProperty('-webkit-user-select', 'text');
+      spot = spotFromPoint(x, y, prose, (blockEl, at) => {
+        const blk = blockEl.closest<HTMLElement>('.blk');
+        const st = Number(blk?.dataset.start ?? 0);
+        return book.body.length ? Math.min(1, (st + at) / book.body.length) : 0;
+      });
+      prose.style.userSelect = prev; prose.style.removeProperty('-webkit-user-select');
+    }
+    window.getSelection()?.removeAllRanges();
+    openEditor(spot ?? pageStartSpot());
+  }, [phase, editing, book.body.length, openEditor, pageStartSpot]);
+  const dbl = useDoubleActivate(onDouble);
+  const [tocOpen, setTocOpen] = useState(false);
+  const goToPage = (page: number) => { setV(single ? page : Math.floor(page / 2)); setTocOpen(false); };
 
   // ---- keyboard ----
   useEffect(() => {
@@ -242,11 +297,11 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
       else if (e.key === 'Home') { e.preventDefault(); setV(0); }
       else if (e.key === 'End') { e.preventDefault(); setV(Math.max(0, views - 1)); }
       else if (e.key === 'Escape') { e.preventDefault(); close(); }
-      else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); setEditing(true); }
+      else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); editHere(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [phase, editing, turn, close, views]);
+  }, [phase, editing, turn, close, views, editHere]);
 
   const togglePin = async () => {
     try {
@@ -293,7 +348,8 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
       {/* Tools */}
       {phase === 'open' && (
         <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} className="absolute right-3 top-3 z-10 flex gap-1.5 sm:right-4 sm:top-4">
-          <ToolButton label="Edit (E)" onClick={() => setEditing(true)} active={editing}><Pencil className="h-4 w-4" /></ToolButton>
+          <ToolButton label="Write (E) — or double-click the text" onClick={editHere} active={!!editing}><Pencil className="h-4 w-4" /></ToolButton>
+          {chapters.length > 1 && <ToolButton label="Chapters" onClick={() => setTocOpen(!tocOpen)} active={tocOpen}><ListTree className="h-4 w-4" /></ToolButton>}
           <ToolButton label={note.pinned ? 'Unpin (stand it spine-out)' : 'Pin (show face-out)'} onClick={togglePin}>{note.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}</ToolButton>
           <ToolButton label="Open at the desk (list, history, links)" onClick={() => onDesk(note)}><LayoutList className="h-4 w-4" /></ToolButton>
           <ToolButton label="Close (Esc)" onClick={close}><X className="h-4 w-4" /></ToolButton>
@@ -317,21 +373,18 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
           <div className="lib-stack" style={{ left: (single ? 0 : pageW) + pageW, width: stackR }} />
 
           {showPages && (
-            editing && phase === 'open' ? (
-              <div className="absolute inset-0">
-                <BookEditor note={note} single={single} pageW={pageW} sheet={single || coarse} onCancel={() => setEditing(false)} onSaved={(n) => { onSaved(n); setEditing(false); }} />
-              </div>
-            ) : (
-              <div className="lib-pages absolute inset-0" onPointerDown={pagesDown}>
+            (
+              <div ref={pagesRef} className="lib-pages absolute inset-0" onPointerDown={(e) => { pagesDown(e); dbl.onPointerDown(e); }}
+                onPointerUp={dbl.onPointerUp} onDoubleClick={dbl.onDoubleClick}>
                 {showLeft && (
                   <div className="absolute top-0 h-full" style={{ left: 0, width: pageW }} onClick={(e) => pageClick(e, -1)}>
-                    <PageSheet model={leftStatic} side="left" note={note} look={look} pageCount={contentPages} />
+                    <PageSheet model={leftStatic} side="left" note={book} look={look} pageCount={contentPages} />
                     {flip && <motion.div className="pointer-events-none absolute inset-0" style={{ opacity: castLeft, background: 'linear-gradient(270deg, hsl(0 0% 0% / 0.55), transparent 60%)' }} />}
                     {phase === 'open' && v > 0 && !flip && <div className="lib-corner is-left" onPointerDown={(e) => cornerDown(e, -1)} title="Drag or click to turn back" />}
                   </div>
                 )}
                 <div className="absolute top-0 h-full" style={{ left: single ? 0 : pageW, width: pageW }} onClick={(e) => pageClick(e, single && e.clientX - e.currentTarget.getBoundingClientRect().left < pageW / 3 ? -1 : 1)}>
-                  <PageSheet model={rightStatic} side="right" note={note} look={look} pageCount={contentPages} />
+                  <PageSheet model={rightStatic} side="right" note={book} look={look} pageCount={contentPages} />
                   {flip && <motion.div className="pointer-events-none absolute inset-0" style={{ opacity: castRight, background: 'linear-gradient(90deg, hsl(0 0% 0% / 0.55), transparent 55%)' }} />}
                   {phase === 'open' && v < views - 1 && !flip && <div className="lib-corner is-right" onPointerDown={(e) => cornerDown(e, 1)} title="Drag or click to turn the page" />}
                   {phase === 'open' && <div className="lib-ribbon" style={{ right: 12, width: 12, height: ph + 30 }} />}
@@ -339,12 +392,12 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
                 {flip && (
                   <motion.div className="lib-leaf z-10" style={{ left: single ? 0 : pageW, width: pageW, transform: leafTransform }}>
                     <div className="lib-leaf-face">
-                      <PageSheet model={leafFront} side="right" note={note} look={look} pageCount={contentPages} />
+                      <PageSheet model={leafFront} side="right" note={book} look={look} pageCount={contentPages} />
                       <motion.div className="pointer-events-none absolute inset-0" style={{ opacity: frontShade, background: 'linear-gradient(90deg, hsl(0 0% 0% / 0.5), transparent 70%)' }} />
                       <motion.div className="pointer-events-none absolute inset-y-0 w-1/3" style={{ left: sheen, background: 'linear-gradient(90deg, transparent, hsl(40 60% 98% / 0.35), transparent)' }} />
                     </div>
                     <div className="lib-leaf-face is-back">
-                      <PageSheet model={single ? { kind: 'blank', last: false } : leafBack} side="left" note={note} look={look} pageCount={contentPages} />
+                      <PageSheet model={single ? { kind: 'blank', last: false } : leafBack} side="left" note={book} look={look} pageCount={contentPages} />
                       <motion.div className="pointer-events-none absolute inset-0" style={{ opacity: backShade, background: 'linear-gradient(270deg, hsl(0 0% 0% / 0.5), transparent 70%)' }} />
                     </div>
                   </motion.div>
@@ -364,18 +417,37 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
               onAnimationComplete={afterCover}
             >
               <div className="lib-leaf-face" style={{ borderRadius: 4 }}>
-                <CoverFace note={note} look={look} big />
+                <CoverFace note={book} look={look} big />
                 <div className="lib-ribbon" style={{ right: 44, top: 'auto', bottom: -24, height: 32 }} />
               </div>
               <div className="lib-leaf-face is-back" style={{ background: look.cover, borderRadius: 4 }}>
                 <div className="absolute" style={{ inset: '9px 0 9px 10px' }}>
-                  <PageSheet model={{ kind: 'endpaper' }} side="left" note={note} look={look} pageCount={contentPages} />
+                  <PageSheet model={{ kind: 'endpaper' }} side="left" note={book} look={look} pageCount={contentPages} />
                 </div>
               </div>
             </motion.div>
           )}
         </motion.div>
       </div>}
+
+      {editing && (
+        <DocEditor note={note} spot={editing.spot} layout="overlay" onSaved={onSaved}
+          onClose={(n) => { if (n) onSaved(n); setEditing(false); }} />
+      )}
+
+      {tocOpen && phase === 'open' && !editing && (
+        <motion.nav initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} aria-label="Chapters"
+          className="lib-toc absolute right-3 top-16 z-20 max-h-[60%] w-[min(300px,calc(100%-24px))] overflow-y-auto rounded-md p-2 sm:right-4 pointer-coarse:top-[4.5rem]">
+          <div className="px-2 pb-1 font-display text-[11px] tracking-[0.25em] opacity-70">CONTENTS</div>
+          {chapters.map((c, i) => (
+            <button key={i} type="button" onClick={() => goToPage(c.page)}
+              className={cn('flex w-full items-baseline gap-2 rounded px-2 py-1.5 text-left text-sm pointer-coarse:py-3', c.level === 2 && 'pl-5 text-[13px] opacity-85')}>
+              <span className="min-w-0 flex-1 truncate">{c.title || 'Untitled'}</span>
+              <span className="shrink-0 text-xs opacity-60">{c.page}</span>
+            </button>
+          ))}
+        </motion.nav>
+      )}
 
       {/* Page controls */}
       {phase === 'open' && !editing && (

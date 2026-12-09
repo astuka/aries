@@ -1,4 +1,5 @@
-// Factory view: the daily-routine floor. Routine nodes are machines on a grid, belts give the order,
+// Factory view: the daily-routine floor. Only routines with `onFactory: true` are machines (the Build tray
+// adds/removes them; every other routine lives on the Achievements map). Machines sit on a grid, belts give the order,
 // levers pick a path for the round (machines only reachable through the unchosen outputs are parked:
 // no damage, no decay). "Next round" runs the existing skill-tree reset, which also clears levers.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -7,7 +8,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { Hammer, ListChecks, Maximize, ZoomIn, ZoomOut, Play } from 'lucide-react';
 import { useSkillTree } from '@/hooks/use-skill-tree';
 import { useUser } from '@/hooks/use-user';
-import { isLever, isPlaced } from '@/lib/node-status';
+import { isLever, isOnFactory, isPlaced } from '@/lib/node-status';
 import type { SkillNode } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -71,8 +72,12 @@ export function FactoryView() {
   const occupied = useMemo(() => new Map(floor.items.map(i => [cellKey(i.col, i.row), i.id])), [floor]);
   const { machine, beltState } = useMemo(() => computeStates(floor, resetCount, leverParkedIds), [floor, resetCount, leverParkedIds]);
 
+  // Routines that are not machines: everything off the factory (they live on the Achievements map) plus
+  // factory members still waiting for a cell. The Build tray lists them so Jacob decides what is on the floor.
   const unplaced = useMemo(
-    () => (stored ? Object.values(nodes).filter(n => n.type === 'routine' && !isLever(n) && !isPlaced(n)).sort((a, b) => a.label.localeCompare(b.label)) : []),
+    () => Object.values(nodes)
+      .filter(n => n.type === 'routine' && !isLever(n) && (!isOnFactory(n) || (stored && !isPlaced(n))))
+      .sort((a, b) => a.label.localeCompare(b.label)),
     [stored, nodes],
   );
 
@@ -236,7 +241,7 @@ export function FactoryView() {
   }, [stored, nodes, edges, mutateNodes]);
 
   const relayout = useCallback(() => {
-    if (!window.confirm('Re-tidy every routine into tree order? Routine belts are rebuilt from the Star Map; levers keep their spot if it is free.')) return;
+    if (!window.confirm('Re-tidy every machine on the floor into tree order? Belts between routines are rebuilt from the Star Map; levers keep their spot if it is free.')) return;
     const auto = autoLayout(nodes, edges);
     mutateNodes(ns => {
       const out = { ...ns };
@@ -262,7 +267,7 @@ export function FactoryView() {
       const me = ns[id];
       if (!me || (me.factoryX === col && me.factoryY === row)) return ns;
       const out = { ...ns };
-      const other = Object.values(ns).find(n => n.id !== id && n.factoryX === col && n.factoryY === row && (n.type === 'routine' || isLever(n)));
+      const other = Object.values(ns).find(n => n.id !== id && n.factoryX === col && n.factoryY === row && isOnFactory(n));
       if (other) out[other.id] = { ...other, factoryX: me.factoryX, factoryY: me.factoryY };
       out[id] = { ...me, factoryX: col, factoryY: row };
       return out;
@@ -288,10 +293,11 @@ export function FactoryView() {
     });
   }, [mutateNodes]);
 
+  // Take a routine off the factory: it moves to the Achievements map, keeping its status and streak.
   const unplace = useCallback((id: string) => {
     mutateNodes(ns => {
       const out = stripBeltsTo(ns, id);
-      if (out[id]) out[id] = { ...out[id], factoryX: null, factoryY: null, factoryOut: null };
+      if (out[id]) out[id] = { ...out[id], onFactory: false, factoryX: null, factoryY: null, factoryOut: null };
       return out;
     });
     setSelected(null);
@@ -331,7 +337,7 @@ export function FactoryView() {
     materialize();
     const cell = occupied.has(cellKey(col, row)) ? firstFreeCell(new Set(occupied.keys()), { col, row }) : { col, row };
     if (place === 'routine' && id) {
-      mutateNodes(ns => (ns[id] ? { ...ns, [id]: { ...ns[id], factoryX: cell.col, factoryY: cell.row } } : ns));
+      mutateNodes(ns => (ns[id] ? { ...ns, [id]: { ...ns[id], onFactory: true, factoryX: cell.col, factoryY: cell.row, factoryOut: ns[id].onFactory ? ns[id].factoryOut ?? [] : [] } } : ns));
     } else if (place === 'lever') {
       const spot = starMapSpot();
       const newId = addNode('habit', spot.x, spot.y, label === 'Lever' ? 'Which path today?' : label, {
@@ -349,7 +355,7 @@ export function FactoryView() {
     const c = toWorld(rect.left + rect.width / 2, rect.top + rect.height / 2);
     const cell = firstFreeCell(new Set(occupied.keys()), { col: Math.max(0, Math.floor(c.x / CELL_W)), row: Math.max(0, Math.floor(c.y / CELL_H)) });
     const spot = starMapSpot();
-    const id = addNode('routine', spot.x, spot.y, label, { factoryX: cell.col, factoryY: cell.row, factoryOut: [] });
+    const id = addNode('routine', spot.x, spot.y, label, { onFactory: true, factoryX: cell.col, factoryY: cell.row, factoryOut: [] });
     if (id) setSelected(id);
   }, [materialize, addNode, toWorld, occupied, starMapSpot]);
 
@@ -711,7 +717,7 @@ export function FactoryView() {
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
             <div className="paper max-w-sm rounded-lg p-5 text-center">
               <div className="font-display text-2xl">An empty floor</div>
-              <p className="mt-1 text-sm opacity-80">No routines yet. Switch to <b>Build</b> and type a routine name to drop your first machine.</p>
+              <p className="mt-1 text-sm opacity-80">No machines on the floor. Switch to <b>Build</b>: drag a routine in from the tray (the rest live on the Achievements map) or type a name to make a new one.</p>
             </div>
           </div>
         )}
@@ -731,7 +737,7 @@ export function FactoryView() {
               data-ui
             >
               <FactoryToolbar
-                compact build={build} sheetOpen={sheetOpen} unplacedCount={stored ? unplaced.length : 0}
+                compact build={build} sheetOpen={sheetOpen}
                 onBuild={toggleBuild} onList={() => setSheetOpen(o => !o)} onFit={fitView}
               />
               {!build && nextRound}
@@ -762,14 +768,6 @@ export function FactoryView() {
 
           <div className="pointer-events-none absolute left-3 top-24 z-20 flex" style={{ bottom: 'calc(12px + var(--app-bottom-inset, 0px))' }} data-ui>
             <AnimatePresence>{tray}</AnimatePresence>
-            {!build && stored && unplaced.length > 0 && (
-              <button
-                type="button" onClick={toggleBuild}
-                className="pointer-events-auto self-end rounded-md border border-black/60 bg-[hsl(24_10%_9%/0.92)] px-3 py-1.5 text-xs text-amber-200 shadow-[var(--shadow-drop)] pointer-coarse:min-h-11"
-              >
-                {unplaced.length} routine{unplaced.length === 1 ? '' : 's'} not on the floor yet · Build
-              </button>
-            )}
           </div>
 
           <div className="pointer-events-none absolute right-3 top-24 z-20 flex flex-col items-end gap-3" style={{ bottom: 'calc(9rem + var(--app-bottom-inset, 0px))' }} data-ui>

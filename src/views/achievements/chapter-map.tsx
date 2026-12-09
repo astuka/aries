@@ -21,18 +21,21 @@ function rememberVP(id: string, vp: VP) {
 }
 const clampK = (k: number) => Math.min(2.6, Math.max(0.25, k));
 
+export type EditTool = 'move' | 'link' | 'unlink' | 'add';
+
 export type MapProps = {
   chapter: Chapter;
   model: QuestModel;
   nodes: Record<string, SkillNode>;
   positions: Record<string, Pos>;
   editable: boolean;
-  tool: 'move' | 'link';
+  tool: EditTool;
   selectedId: string | null;
   linkFrom: string | null;
   burstId: string | null;
   focus: { id: string; n: number } | null;
   onOpen: (id: string) => void;
+  /** Link / Unlink tools: a quest was clicked (first = A, second = B). */
   onLinkClick: (id: string) => void;
   onMove: (id: string, pos: Pos) => void;
   onLineClick: (line: Line) => void;
@@ -71,6 +74,7 @@ export function ChapterMap(p: MapProps) {
     onDoubleTap: (x, y, t) => {
       const el = t as HTMLElement | null;
       if (el?.closest?.('[data-quest]') || el?.closest?.('[data-map-ui]')) return true; // tap already opened it
+      if (editable && tool === 'add') return true; // single taps already add in the Add tool
       if (editable) { p.onCreateAt(toCellRef.current(x, y)); return true; }
       return false; // zoom in
     },
@@ -188,11 +192,15 @@ export function ChapterMap(p: MapProps) {
       setDrag({ id: g.id, x: g.ox + dx / vpRef.current.k / CELL, y: g.oy + dy / vpRef.current.k / CELL });
     }
   };
-  const onUp = () => {
+  const onUp = (e?: React.PointerEvent) => {
     const g = gesture.current;
     gesture.current = null;
     if (!g) return;
-    if (g.kind === 'pan') { if (g.moved) rememberVP(chapter.id, vpRef.current); return; }
+    if (g.kind === 'pan') {
+      if (g.moved) rememberVP(chapter.id, vpRef.current);
+      else if (editable && tool === 'add' && e && !mg.busy()) p.onCreateAt(toCell(e.clientX, e.clientY));
+      return;
+    }
     if (g.moved && drag && editable && tool === 'move') {
       p.onMove(g.id, { x: Math.round(drag.x), y: Math.round(drag.y) });
       setDrag(null);
@@ -200,11 +208,11 @@ export function ChapterMap(p: MapProps) {
     }
     setDrag(null);
     if (!g.moved) {
-      if (editable && tool === 'link') p.onLinkClick(g.id); else p.onOpen(g.id);
+      if (editable && (tool === 'link' || tool === 'unlink')) p.onLinkClick(g.id); else p.onOpen(g.id);
     }
   };
   const onDouble = (e: React.MouseEvent) => {
-    if (!editable || mg.lastType() !== 'mouse') return; // touch double-taps are handled by useMapGestures
+    if (!editable || tool === 'add' || mg.lastType() !== 'mouse') return; // touch double-taps: useMapGestures; Add tool: single clicks
     if ((e.target as HTMLElement).closest('[data-quest]')) return;
     p.onCreateAt(toCell(e.clientX, e.clientY));
   };
@@ -238,13 +246,13 @@ export function ChapterMap(p: MapProps) {
                   style={lit ? { filter: 'drop-shadow(0 0 4px #f5cd62)' } : undefined}
                 />
                 {flowing && <path d={d} fill="none" stroke="#fff6d6" strokeWidth={1.6} strokeLinecap="round" className="q-line-flow" opacity={0.8} />}
-                {editable && (
+                {editable && (tool === 'move' || tool === 'unlink') && (
                   <path
                     d={d} fill="none" stroke="transparent" strokeWidth={p.fitFirst ? Math.max(16, 30 / kq) : 16} style={{ cursor: 'pointer', pointerEvents: 'stroke' }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={() => p.onLineClick(l)}
                   >
-                    <title>{l.edgeId ? 'Click to remove this dependency' : 'Linked through a routine (edit in the Factory)'}</title>
+                    <title>{l.edgeId ? 'Click to remove this link' : 'Linked through a Factory routine (edit it in the Factory)'}</title>
                   </path>
                 )}
               </g>
@@ -268,7 +276,7 @@ export function ChapterMap(p: MapProps) {
               style={{
                 left: pos.x * CELL - px / 2, top: pos.y * CELL - px / 2, width: px, height: px,
                 zIndex: dragging ? 20 : isHub ? 5 : 2,
-                cursor: editable ? (tool === 'move' ? 'move' : 'crosshair') : 'pointer',
+                cursor: editable ? (tool === 'move' ? 'move' : tool === 'add' ? 'pointer' : 'crosshair') : 'pointer',
                 transition: dragging ? 'none' : 'left 260ms cubic-bezier(.34,1.56,.64,1), top 260ms cubic-bezier(.34,1.56,.64,1)',
               }}
               onPointerDown={(e) => onTileDown(e, id)}
@@ -306,7 +314,7 @@ export function ChapterMap(p: MapProps) {
       ref={box}
       className="q-panel q-map relative h-full w-full touch-none select-none overflow-hidden rounded-xl"
       style={{
-        cursor: gesture.current?.kind === 'pan' ? 'grabbing' : 'grab',
+        cursor: editable && tool === 'add' ? 'copy' : gesture.current?.kind === 'pan' ? 'grabbing' : 'grab',
         backgroundImage: [
           'linear-gradient(hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
           'linear-gradient(90deg, hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
@@ -319,7 +327,7 @@ export function ChapterMap(p: MapProps) {
       onPointerDown={onBgDown}
       onPointerMove={onMove}
       onPointerUp={onUp}
-      onPointerCancel={onUp}
+      onPointerCancel={() => onUp()}
       onDoubleClick={onDouble}
       aria-label={`${chapter.title} quest map`}
     >

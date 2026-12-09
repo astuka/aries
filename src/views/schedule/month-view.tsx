@@ -1,5 +1,6 @@
-// Month: parchment day tiles inside the ornate frame. Day number zooms to the day, the week rune
-// on the left zooms to that week. Tiles are drop targets that keep the token's time of day.
+// Month: parchment day tiles inside the ornate frame. Click/tap a tile to select it; double-click or
+// double-tap opens that day's week (then double-click the day there for the day). The week rune on the
+// left zooms to that week, "+N more" opens the day. Tiles are drop targets that keep the token's time.
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { eachDayOfInterval, format, getWeek, isSameDay, isSameMonth, isToday } from 'date-fns';
@@ -8,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { contextStyle, dayKey, itemsOn, visibleRange, type Item } from './lib';
 import { EventToken } from './token';
 import { targetKey, useDrag } from './drag';
+import { useDoubleActivate } from './dbl';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MAX_DOTS = 6;
@@ -25,8 +27,8 @@ export function MonthView({ anchor, focus, items, onFocus, onZoomDay, onZoomWeek
   const hot = targetKey(target);
   const gridRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(3);
-  // Touch double-tap (dblclick is unreliable on iOS): two taps on the same tile within 320ms.
-  const lastTap = useRef<{ k: string; t: number } | null>(null);
+  // Double-click (mouse) / double-tap (touch, pointer timing) drills into the day's week.
+  const dbl = useDoubleActivate((el, day: Date) => onZoomWeek(day, el));
   useEffect(() => {
     const el = gridRef.current; if (!el) return;
     const ro = new ResizeObserver(() => {
@@ -69,15 +71,10 @@ export function MonthView({ anchor, focus, items, onFocus, onZoomDay, onZoomWeek
                   data-date={k}
                   data-testid={`cell-${k}`}
                   role={compact ? 'button' : undefined}
-                  aria-label={compact ? `${format(day, 'EEEE, MMM d')}: ${list.length} task${list.length === 1 ? '' : 's'}. Open the day.` : undefined}
-                  onClick={(e) => (compact ? onZoomDay(day, e.currentTarget) : onFocus(day))}
-                  onDoubleClick={(e) => { if (!compact) onZoomDay(day, e.currentTarget); }}
-                  onPointerUp={(e) => {
-                    if (compact || !touch || e.pointerType === 'mouse') return;
-                    const now = performance.now(), L = lastTap.current;
-                    if (L && L.k === k && now - L.t < 320) { lastTap.current = null; onZoomDay(day, e.currentTarget); }
-                    else lastTap.current = { k, t: now };
-                  }}
+                  aria-label={compact ? `${format(day, 'EEEE, MMM d')}: ${list.length} task${list.length === 1 ? '' : 's'}. Double-tap to open the week.` : undefined}
+                  title={compact || touch ? undefined : 'Double-click to open this week'}
+                  onClick={() => onFocus(day)}
+                  {...dbl(k, day)}
                   className={cn(
                     'sched-tile group relative flex min-h-0 flex-col overflow-hidden',
                     compact ? 'sched-tile-compact items-center gap-[2px] px-0.5 py-1' : 'gap-[3px] p-1',
@@ -103,14 +100,9 @@ export function MonthView({ anchor, focus, items, onFocus, onZoomDay, onZoomWeek
                     </>
                   ) : (<>
                   <div className="flex items-center justify-between">
-                    <motion.button
-                      layoutId={`daynum-${k}`}
-                      className="sched-daynum font-display"
-                      title={format(day, "'Open' EEEE, MMM d")}
-                      onClick={(e) => { e.stopPropagation(); onZoomDay(day, e.currentTarget.closest('[data-drop]') as HTMLElement); }}
-                    >
+                    <motion.span layoutId={`daynum-${k}`} className="sched-daynum font-display">
                       {format(day, 'd')}
-                    </motion.button>
+                    </motion.span>
                     {isToday(day) && <span className="sched-today-flag font-display">Today</span>}
                   </div>
                   {shown.map((it) => <EventToken key={it.key} item={it} variant="chip" onOpen={onOpen} />)}

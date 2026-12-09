@@ -1,4 +1,4 @@
-import { Check, Lock, Ban, Pause } from 'lucide-react';
+import { Check, Lock, Ban, Pause, Repeat } from 'lucide-react';
 import type { SkillNode } from '@/lib/types';
 import { QuestIcon } from './icons';
 import { STATE_STYLE, SIZE_PX, type QuestState, type Shape, type Size } from './model';
@@ -45,6 +45,15 @@ export function QuestTileArt({
       {state === 'locked' && <Badge bg="#2a2520"><Lock className="h-2.5 w-2.5" strokeWidth={3} /></Badge>}
       {state === 'blocked' && <Badge bg="#a3302a"><Ban className="h-2.5 w-2.5" strokeWidth={3} /></Badge>}
       {state === 'on_hold' && <Badge bg="#55504a"><Pause className="h-2.5 w-2.5" strokeWidth={3} /></Badge>}
+      {(node.type === 'routine' || node.type === 'habit') && (
+        <span
+          className="absolute -left-1 -top-1 flex h-[18px] w-[18px] items-center justify-center rounded-full text-[#1d1509]"
+          style={{ background: '#a08ae0', boxShadow: '0 0 0 2px #120f0c' }}
+          title={node.type === 'routine' ? 'Routine (recurring)' : 'Habit (optional, repeatable)'}
+        >
+          <Repeat className="h-2.5 w-2.5" strokeWidth={3} />
+        </span>
+      )}
       {burst && <span className="q-burst" />}
     </div>
   );

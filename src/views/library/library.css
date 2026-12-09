@@ -48,6 +48,17 @@
   text-shadow: 0 1px 0 hsl(44 80% 80% / 0.6);
 }
 
+/* The Fiction shelf (top): an engraved brass plate and a warm reading-lamp glow on the back panel. */
+.lib-plate.is-fiction {
+  font-size: 13px; letter-spacing: 0.22em; padding: 0 14px; line-height: 16px;
+  background: linear-gradient(180deg, hsl(44 74% 76%), hsl(41 64% 54%) 50%, hsl(36 58% 36%));
+  box-shadow: 0 1px 0 hsl(44 80% 88% / 0.8) inset, 0 0 0 1px hsl(34 50% 24% / 0.6), 0 2px 4px hsl(0 0% 0% / 0.65);
+}
+.lib-row-fiction::before {
+  content: ''; position: absolute; inset: 0 0 34px 0; pointer-events: none;
+  background: radial-gradient(ellipse 60% 90% at 30% 0%, hsl(40 80% 60% / 0.16), transparent 70%);
+}
+
 /* Books */
 .lib-book {
   position: relative;
@@ -97,6 +108,23 @@
 }
 .lib-cover-frame { position: absolute; inset: 9% 10% 9% 16%; border: 1px solid currentColor; opacity: 0.55; border-radius: 2px; }
 .lib-cover-frame::after { content: ''; position: absolute; inset: 3px; border: 1px solid currentColor; opacity: 0.6; }
+
+/* Fiction: hardcover novels in printed, slightly glossy dust jackets (no cloth weave). */
+.lib-jacket.lib-spine::after {
+  opacity: 1; mix-blend-mode: normal;
+  background: linear-gradient(90deg, transparent 0 14%, hsl(0 0% 100% / 0.16) 22%, transparent 34%),
+    linear-gradient(180deg, hsl(0 0% 100% / 0.08), transparent 6%, transparent 94%, hsl(0 0% 0% / 0.25));
+}
+.lib-jacket-band { position: absolute; left: 0; right: 0; opacity: 0.95; }
+.lib-jacket-band::after { content: ''; position: absolute; left: 0; right: 0; height: 1px; background: currentColor; opacity: 0.0; }
+.lib-jacket-rank {
+  position: absolute; left: 50%; transform: translateX(-50%); min-width: 24px; height: 24px; padding: 0 3px;
+  border: 1.5px solid; border-radius: 999px; display: grid; place-items: center;
+  font-family: var(--font-display); font-size: 11px; letter-spacing: 0.04em; line-height: 1;
+}
+.lib-jacket-title { letter-spacing: 0.08em; text-transform: uppercase; text-shadow: 0 1px 1px hsl(0 0% 0% / 0.35); }
+.lib-jacket-title.is-wrap { white-space: normal; text-overflow: clip; letter-spacing: 0.05em; text-align: center; max-width: 100%; }
+.lib-jacket.lib-cover::before { left: 7%; width: 2px; background: linear-gradient(90deg, hsl(0 0% 0% / 0.3), hsl(0 0% 100% / 0.18)); }
 
 /* The reading desk strip at the bottom */
 .lib-desk {
@@ -209,6 +237,24 @@
 .book-prose mark, .book-prose .hl { background: hsl(48 90% 60% / 0.55); }
 .book-prose ul.contains-task-list { list-style: none; padding-left: 0.2em; }
 .book-prose input[type='checkbox'] { margin-right: 0.4em; accent-color: hsl(352 46% 40%); }
+
+/* Fiction typography: indented, unspaced paragraphs like a printed novel; chapter heads centred. */
+.book-prose.is-novel { font-size: 16px; line-height: 1.52; }
+.book-prose.is-novel .blk { padding-bottom: 0; }
+.book-prose.is-novel .blk:has(> p:only-child) + .blk:has(> p:only-child):not(.is-cont) > p { text-indent: 1.4em; }
+.book-prose.is-novel .blk:has(> h1), .book-prose.is-novel .blk:has(> h2) { text-align: center; padding: 0.6em 0 0.9em; }
+.book-prose.is-novel h1 { font-size: 1.6rem; letter-spacing: 0.14em; }
+.book-prose.is-novel .blk:has(> hr) { padding: 0.5em 0; }
+.book-prose.is-novel .blk:has(> ul), .book-prose.is-novel .blk:has(> ol), .book-prose.is-novel .blk.is-item { padding-bottom: 0.15em; }
+.book-prose.is-novel .blk:has(> blockquote) { padding: 0.3em 0 0.5em; }
+
+/* Chapters menu (fiction) */
+.lib-toc { background: hsl(42 42% 92%); color: hsl(var(--paper-ink)); box-shadow: 0 18px 40px -12px hsl(0 0% 0% / 0.85), inset 0 0 0 1px hsl(30 30% 50% / 0.35); }
+.lib-toc button { font-family: 'Alegreya', serif; }
+@media (hover: hover) { .lib-toc button:hover { background: hsl(var(--paper-ink) / 0.08); } }
+
+/* Double-click (or double-tap) the text to write there. */
+.lib-pages .book-prose { cursor: text; }
 
 @media (prefers-reduced-motion: reduce) {
   .lib-book, .lib-book:hover, .lib-book.is-hit, .lib-book.is-pressing { transition: none; transform: none; }

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useSidebar } from '@/components/ui/sidebar';
-import { NAV_EVENT, navigate, readView, type AppView } from '@/lib/app-nav';
+import { NAV_EVENT, navigate, readView, viewLink, type AppView } from '@/lib/app-nav';
+import { SkillTimerRailItem } from './skill-timer-badge';
 import { VIEWS } from '@/lib/views';
 import { cn } from '@/lib/utils';
 
-/** View switcher: icon rail when collapsed, icon + label when expanded. Alt+1..7 jumps to a view. */
+/** View switcher: icon rail when collapsed, icon + label when expanded. Alt+1..7 jumps to a view.
+ *  Items are real links: plain click navigates in-app, middle/Ctrl+click or "Open in new tab" opens a new tab. */
 export function SidebarNav() {
   const { state } = useSidebar();
   const collapsed = state === 'collapsed';
@@ -31,11 +33,10 @@ export function SidebarNav() {
         const on = v.id === active;
         const Icon = v.icon;
         return (
-          <button
+          <a
             key={v.id}
-            type="button"
             data-view={v.id}
-            onClick={() => navigate(v.id)}
+            {...viewLink(v.id)}
             title={`${v.label} (Alt+${i + 1})`}
             aria-current={on ? 'page' : undefined}
             className={cn(
@@ -47,9 +48,10 @@ export function SidebarNav() {
             {on && <span aria-hidden className="absolute -left-[5px] pointer-coarse:-left-[6px] top-2 bottom-2 w-[3px] rounded-full bg-[hsl(var(--view-accent))]" />}
             <Icon className="h-[18px] w-[18px] shrink-0 pointer-coarse:h-5 pointer-coarse:w-5" />
             {!collapsed && <span className="truncate">{v.label}</span>}
-          </button>
+          </a>
         );
       })}
+      <SkillTimerRailItem collapsed={collapsed} />
     </nav>
   );
 }
