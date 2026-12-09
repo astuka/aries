@@ -26,6 +26,8 @@ type Props = {
   selectedId: string | null;
   setSelectedId: (id: string | null) => void;
   onCreated: (id: string) => void;
+  /** A plain click/tap on an existing mark with the select tool (no drag): open its comment for editing. */
+  onMarkTap?: (id: string) => void;
   onFling: (dir: Dir) => void;
   onZoom: (pct: number) => void;
   enterFrom: Dir | 'none';
@@ -389,6 +391,7 @@ export function PhotoStage(p: Props) {
       p.onCreated(d.id);
     } else if (d.kind === 'move') {
       if (d.moved) p.commit(shapesRef.current, d.before);
+      else if (e.type !== 'pointercancel') p.onMarkTap?.(d.id);
     } else if (d.kind === 'resize') {
       p.commit(shapesRef.current, d.before);
     }
