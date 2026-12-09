@@ -75,3 +75,38 @@
   border: 1px solid hsl(var(--paper-edge));
   color: hsl(var(--paper-ink));
 }
+
+/* ---- touch / phone ---- */
+[data-view='achievements'] { overscroll-behavior: none; }
+[data-view='achievements'] .q-map { -webkit-touch-callout: none; -webkit-user-select: none; }
+[data-view='achievements'] .q-strip { scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+[data-view='achievements'] .q-strip::-webkit-scrollbar { display: none; }
+[data-view='achievements'] .q-strip .q-chapter-on { box-shadow: none; }
+@media (max-width: 767px) { [data-view='achievements'] .q-btn-label { display: none; } }
+@media (pointer: coarse) {
+  [data-view='achievements'] .q-btn { min-height: 44px; min-width: 44px; justify-content: center; }
+  [data-view='achievements'] .q-zoom { padding: 13px; }
+  [data-view='achievements'] .q-chip { min-height: 40px; padding-left: 12px; padding-right: 12px; }
+  [data-view='achievements'] .q-row { min-height: 48px; }
+  [data-view='achievements'] .q-check { width: 28px; height: 28px; }
+  [data-view='achievements'] .q-close { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+  [data-view='achievements'] .q-dep { min-height: 44px; }
+  /* no sticky hover-scale under a finger */
+  [data-view='achievements'] .q-tile:hover { transform: none; }
+  /* in-progress pulse: animate a halo's opacity (compositor-only) instead of a drop-shadow filter every frame */
+  [data-view='achievements'] .q-tile-pulse { animation: none; filter: drop-shadow(0 0 6px var(--q-glow)) drop-shadow(0 3px 4px rgba(0, 0, 0, 0.75)); }
+  [data-view='achievements'] .q-tile-pulse::before {
+    content: ''; position: absolute; inset: -28%; border-radius: 9999px; pointer-events: none;
+    background: radial-gradient(circle, var(--q-glow) 0%, transparent 62%);
+    animation: q-halo 1.8s ease-in-out infinite; will-change: opacity;
+  }
+}
+@keyframes q-halo { 0%, 100% { opacity: 0.15; } 50% { opacity: 0.6; } }
+@media (hover: none) { [data-view='achievements'] .q-hover-reveal { opacity: 0.75; } }
+/* iOS zooms the page when focusing an input under 16px */
+@media (pointer: coarse), (max-width: 899px) {
+  [data-view='achievements'] input:not([type=checkbox]):not([type=range]):not(.font-display),
+  [data-view='achievements'] textarea,
+  [data-view='achievements'] select { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { [data-view='achievements'] .q-tile-pulse::before { animation: none; } }

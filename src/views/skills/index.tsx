@@ -1,6 +1,6 @@
 // Skill Tree view: a crystalline sphere-grid of skills (FFX Sphere Grid x Path of Exile passive tree).
 // Model + encoding: src/lib/skills.ts (shared with agents). Research: redesign/SKILLS_RESEARCH.md.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Pencil, Settings2, List, Sparkles, Link2, MousePointer2, Plus, HelpCircle, Hexagon } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
@@ -11,6 +11,7 @@ import { Constellation, type Burst } from './Constellation';
 import { DetailCard } from './DetailCard';
 import { SettingsPanel } from './SettingsPanel';
 import { plantStarter } from './starter';
+import { bottomCalc, useFormFactor } from './mobile';
 
 type Data = { tracks: api.Row<SkillTrack>[]; events: api.Row<SkillEvent>[]; links: api.SkillLink[]; params: Partial<SkillParams> };
 
@@ -23,6 +24,22 @@ const CSS = `
 @keyframes sk-pulse { 0%,100% { opacity: .25; } 50% { opacity: .95; } }
 [data-view='skills'] .sk-breathe { animation: sk-breathe 3.6s ease-in-out infinite; }
 @keyframes sk-breathe { 0%,100% { opacity: .55; } 50% { opacity: .85; } }
+[data-view='skills'] { overscroll-behavior: none; }
+[data-view='skills'] .sk-map { -webkit-touch-callout: none; -webkit-user-select: none; }
+@media (pointer: coarse) {
+  [data-view='skills'] .sk-btn { min-height: 44px; min-width: 44px; justify-content: center; }
+  [data-view='skills'] .sk-zoom { height: 44px; width: 44px; font-size: 18px; }
+  [data-view='skills'] .sk-zoom-fit { font-size: 11px; }
+  [data-view='skills'] .sk-chip { min-height: 44px; min-width: 44px; }
+  [data-view='skills'] .sk-close { min-height: 44px; min-width: 44px; display: grid; place-items: center; }
+  [data-view='skills'] .sk-row { min-height: 44px; }
+}
+@media (hover: none) { [data-view='skills'] .sk-hover-reveal { opacity: 0.7; } }
+@media (max-width: 767px) { [data-view='skills'] .sk-btn-label { display: none; } }
+/* iOS zooms the page when focusing an input under 16px */
+@media (pointer: coarse), (max-width: 899px) {
+  [data-view='skills'] input:not([type=checkbox]):not([type=range]):not(.font-display), [data-view='skills'] select, [data-view='skills'] textarea { font-size: 16px; }
+}
 @media (prefers-reduced-motion: reduce) { [data-view='skills'] .sk-flow, [data-view='skills'] .sk-spin, [data-view='skills'] .sk-pulse, [data-view='skills'] .sk-breathe { animation: none; } }
 `;
 
@@ -44,10 +61,20 @@ export function SkillTreeView() {
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
   const [mode, setMode] = useState<'map' | 'list'>('map');
   const [settings, setSettings] = useState(false);
-  const [legend, setLegend] = useState(true);
+  const ff = useFormFactor();
+  const [legend, setLegend] = useState(() => window.innerWidth >= 768);
   const [bursts, setBursts] = useState<Burst[]>([]);
   const [fitSignal, setFitSignal] = useState(0);
   const burstKey = useRef(1);
+  // Floating top bar height (it wraps to two rows on phones); the map fits and focuses below it.
+  const topBar = useRef<HTMLDivElement>(null);
+  const [topInset, setTopInset] = useState(70);
+  useLayoutEffect(() => {
+    const el = topBar.current; if (!el) return;
+    const ro = new ResizeObserver(() => setTopInset(Math.round(el.offsetHeight) + 4));
+    ro.observe(el); return () => ro.disconnect();
+  }, []);
+  const panelWidth = ff.w < 900 ? 320 : 360;
 
   const reload = useCallback(async () => {
     try { setData(await api.loadAll()); setNow(new Date()); setError(null); }
@@ -134,25 +161,27 @@ export function SkillTreeView() {
         <Constellation nodes={nodes} links={data.links} params={params} selected={selected} onSelect={select}
           editing={editing} tool={tool} connectFrom={connectFrom} onConnectPick={onConnectPick}
           onMove={(id, pt) => void mutate(null, () => api.updateTrack(id, { x: pt.x, y: pt.y }))}
-          bursts={bursts} core={core} fitSignal={fitSignal} focusId={focusId} />
+          bursts={bursts} core={core} fitSignal={fitSignal} focusId={focusId}
+          sheet={ff.sheet} narrow={ff.narrow} lite={ff.coarse || ff.narrow} topInset={topInset} panelWidth={panelWidth + 12} />
       )}
-      {mode === 'list' && data && <Ledger nodes={nodes} params={params} onPick={(id) => { setMode('map'); focus(id); }} onQuickLog={(id, m) => void mutate(id, () => api.addEvent({ skill_id: id, kind: 'practice', minutes: m, intensity: 2 }))} />}
+      {mode === 'list' && data && <Ledger narrow={ff.narrow} topInset={topInset} nodes={nodes} params={params} onPick={(id) => { setMode('map'); focus(id); }} onQuickLog={(id, m) => void mutate(id, () => api.addEvent({ skill_id: id, kind: 'practice', minutes: m, intensity: 2 }))} />}
 
       {/* top bar */}
-      <div className="pointer-events-none absolute left-0 right-0 top-0 z-10 flex items-start gap-3 p-4">
+      <div ref={topBar} className={`pointer-events-none absolute left-0 right-0 top-0 z-10 flex flex-wrap items-start ${ff.narrow ? 'gap-x-2 gap-y-1 px-3 pb-2' : 'gap-3 p-4'}`}
+        style={ff.narrow ? { paddingTop: 'max(10px, env(safe-area-inset-top, 0px))' } : undefined}>
         <div className="pointer-events-auto">
-          <h1 className="font-display flex items-center gap-2 text-3xl tracking-wide" style={{ color: 'hsl(var(--view-accent))', textShadow: '0 0 18px hsl(var(--view-accent) / 0.4)' }}>
+          <h1 className={`font-display flex items-center gap-2 tracking-wide ${ff.narrow ? 'text-2xl' : 'text-3xl'}`} style={{ color: 'hsl(var(--view-accent))', textShadow: '0 0 18px hsl(var(--view-accent) / 0.4)' }}>
             <Hexagon size={22} /> Skill Tree
           </h1>
           <div className="text-xs text-muted-foreground">{lit} skills lit · {achieved} milestones</div>
         </div>
-        <div className="pointer-events-auto ml-auto flex items-center gap-1 rounded-lg border border-white/10 bg-black/40 p-1" style={{ marginRight: sel && mode === 'map' ? 372 : 0, transition: 'margin 200ms' }}>
+        <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-1 rounded-lg border border-white/10 bg-black/40 p-1" style={{ marginRight: sel && mode === 'map' && !ff.sheet ? panelWidth + 12 : 0, transition: 'margin 200ms' }}>
           <Btn on={mode === 'list'} onClick={() => setMode((m) => (m === 'map' ? 'list' : 'map'))} title="Ledger list (L)"><List size={16} /><span>Ledger</span></Btn>
-          <Btn on={editing} onClick={() => { setEditing((v) => !v); setTool('select'); setConnectFrom(null); }} title="Edit mode (E): drag nodes, connect, add"><Pencil size={16} /><span>Edit</span></Btn>
+          <Btn on={editing} onClick={() => { setEditing((v) => !v); setTool('select'); setConnectFrom(null); }} title="Edit mode (E): drag nodes, connect, add"><Pencil size={16} /><span className="sk-btn-label">Edit</span></Btn>
           {editing && <>
             <Btn on={tool === 'select'} onClick={() => { setTool('select'); setConnectFrom(null); }} title="Move nodes"><MousePointer2 size={16} /></Btn>
             <Btn on={tool === 'connect'} onClick={() => setTool('connect')} title="Connect two nodes (click again to disconnect)"><Link2 size={16} /></Btn>
-            <Btn onClick={addCategory} title="New category"><Plus size={16} /><span>Category</span></Btn>
+            <Btn onClick={addCategory} title="New category"><Plus size={16} /><span className="sk-btn-label">Category</span></Btn>
           </>}
           <Btn onClick={() => setSettings(true)} title="Skill model parameters"><Settings2 size={16} /></Btn>
           <Btn on={legend} onClick={() => setLegend((v) => !v)} title="Legend (?)"><HelpCircle size={16} /></Btn>
@@ -160,13 +189,14 @@ export function SkillTreeView() {
       </div>
 
       {editing && mode === 'map' && (
-        <div className="pointer-events-none absolute left-1/2 top-16 z-10 -translate-x-1/2 rounded-full border border-white/10 bg-black/50 px-3 py-1 text-xs text-muted-foreground">
-          {tool === 'connect' ? (connectFrom ? `Connecting from ${nodes[connectFrom]?.name}: pick a second node` : 'Pick two nodes to connect or disconnect') : 'Drag nodes to arrange · select a node to rename, add sub-skills or archive'}
+        <div className={`pointer-events-none absolute z-10 rounded-full border border-white/10 bg-black/50 px-3 py-1 text-xs text-muted-foreground ${ff.narrow ? 'left-3 right-3 text-center' : 'left-1/2 -translate-x-1/2'}`} style={{ top: ff.narrow ? topInset : 64 }}>
+          {tool === 'connect' ? (connectFrom ? `Connecting from ${nodes[connectFrom]?.name}: ${ff.coarse ? 'tap' : 'pick'} a second node` : `${ff.coarse ? 'Tap' : 'Pick'} two nodes to connect or disconnect`) : ff.coarse ? 'Drag nodes with a finger · drag empty space to pan · tap a node to edit it' : 'Drag nodes to arrange · select a node to rename, add sub-skills or archive'}
         </div>
       )}
 
       {legend && mode === 'map' && !empty && (
-        <div className="absolute bottom-4 left-16 z-10 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-white/10 bg-black/45 px-3 py-2 text-[11px] text-muted-foreground">
+        <div className="absolute left-16 z-10 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-white/10 bg-black/45 px-3 py-2 text-[11px] text-muted-foreground"
+          style={{ bottom: bottomCalc(16), right: ff.narrow ? 8 : sel && !ff.sheet ? panelWidth + 24 : undefined, left: ff.coarse ? 72 : undefined }} onClick={() => ff.narrow && setLegend(false)}>
           <Legend swatch={<span className="flex gap-0.5">{[25, 60, 145, 200, 290].map((h) => <i key={h} className="h-3 w-2 rounded-sm" style={{ background: `oklch(0.7 0.14 ${h})` }} />)}</span>} label="Hue = discipline" />
           <Legend swatch={<span className="flex gap-0.5">{[0.42, 0.55, 0.68, 0.8, 0.9].map((l) => <i key={l} className="h-3 w-2 rounded-sm" style={{ background: `oklch(${l} 0.14 290)` }} />)}</span>} label="Brightness = level" />
           <Legend swatch={<span className="flex gap-0.5">{[0.19, 0.14, 0.09, 0.04].map((c) => <i key={c} className="h-3 w-2 rounded-sm" style={{ background: `oklch(0.7 ${c} 290)` }} />)}</span>} label="Colour fades = rust" />
@@ -194,7 +224,7 @@ export function SkillTreeView() {
 
       <AnimatePresence>
         {sel && mode === 'map' && data && (
-          <DetailCard key={sel.id} node={sel} nodes={nodes} events={data.events} params={params} editing={editing}
+          <DetailCard key={sel.id} node={sel} nodes={nodes} events={data.events} params={params} editing={editing} sheet={ff.sheet} width={panelWidth}
             onClose={() => select(null)} onSelect={(id) => focus(id)}
             onLog={(minutes, intensity, note) => mutate(sel.id, () => api.addEvent({ skill_id: sel.id, kind: 'practice', minutes, intensity, note: note || null }))}
             onAdjust={(hours, note) => mutate(sel.id, () => api.addEvent({ skill_id: sel.id, kind: 'adjust', minutes: null, intensity: null, xp: Math.round(hours * 60), note }))}
@@ -215,7 +245,7 @@ export function SkillTreeView() {
         )}
       </AnimatePresence>
       <AnimatePresence>
-        {settings && <SettingsPanel params={params} onClose={() => setSettings(false)} onSave={(p) => mutate(null, () => api.saveParams(p))} />}
+        {settings && <SettingsPanel sheet={ff.sheet} params={params} onClose={() => setSettings(false)} onSave={(p) => mutate(null, () => api.saveParams(p))} />}
       </AnimatePresence>
     </div>
   );
@@ -224,7 +254,7 @@ export function SkillTreeView() {
 function Btn({ on, onClick, title, children }: { on?: boolean; onClick: () => void; title: string; children: React.ReactNode }) {
   return (
     <button onClick={onClick} title={title} aria-pressed={on}
-      className={`tactile flex h-8 items-center gap-1.5 rounded-md px-2 text-xs ${on ? 'bg-view-accent text-[oklch(0.15_0.02_285)]' : 'text-foreground/80 hover:bg-white/10'}`}>
+      className={`sk-btn tactile flex h-8 items-center gap-1.5 rounded-md px-2 text-xs ${on ? 'bg-view-accent text-[oklch(0.15_0.02_285)]' : 'text-foreground/80 hover:bg-white/10'}`}>
       {children}
     </button>
   );
@@ -235,7 +265,7 @@ function Legend({ swatch, label }: { swatch: React.ReactNode; label: string }) {
 }
 
 /** Fast practical path: every skill in one sortable ledger with quick-log buttons. */
-function Ledger({ nodes, params, onPick, onQuickLog }: { nodes: Record<string, ComputedNode>; params: SkillParams; onPick: (id: string) => void; onQuickLog: (id: string, minutes: number) => void }) {
+function Ledger({ nodes, params, onPick, onQuickLog, narrow, topInset }: { nodes: Record<string, ComputedNode>; params: SkillParams; onPick: (id: string) => void; onQuickLog: (id: string, minutes: number) => void; narrow: boolean; topInset: number }) {
   const [sort, setSort] = useState<'tree' | 'level' | 'rust' | 'recent'>('tree');
   const order = (pid: string | null, depth: number): ComputedNode[] => Object.values(nodes)
     .filter((n) => n.kind !== 'milestone' && ((n.parent_id ?? null) === pid || (pid === null && !!n.parent_id && !nodes[n.parent_id])))
@@ -245,14 +275,18 @@ function Ledger({ nodes, params, onPick, onQuickLog }: { nodes: Record<string, C
   if (sort === 'level') rows = [...rows].sort((a, b) => b.stats.xp - a.stats.xp);
   if (sort === 'rust') rows = [...rows].filter((n) => n.stats.xp > 0).sort((a, b) => a.stats.sharpness - b.stats.sharpness);
   if (sort === 'recent') rows = [...rows].sort((a, b) => (a.stats.daysSince ?? 1e9) - (b.stats.daysSince ?? 1e9));
+  const sorter = (
+    <div className="mb-2 flex gap-1 text-xs">
+      {(['tree', 'level', 'rust', 'recent'] as const).map((s) => (
+        <button key={s} onClick={() => setSort(s)} className={`sk-chip rounded px-2 py-1 ${sort === s ? 'bg-view-accent text-[oklch(0.15_0.02_285)]' : 'bg-white/5 hover:bg-white/10'}`}>{s === 'rust' ? 'Rustiest' : s === 'recent' ? 'Recent' : s === 'level' ? 'Highest' : 'Tree'}</button>
+      ))}
+    </div>
+  );
+  if (narrow) return <LedgerCards rows={rows} sort={sort} sorter={sorter} params={params} onPick={onPick} onQuickLog={onQuickLog} topInset={topInset} />;
   return (
-    <div className="absolute inset-0 overflow-y-auto px-6 pb-10 pt-24">
+    <div className="absolute inset-0 overflow-y-auto overscroll-contain px-6 pt-24" style={{ paddingBottom: bottomCalc(40) }}>
       <div className="mx-auto max-w-4xl">
-        <div className="mb-2 flex gap-1 text-xs">
-          {(['tree', 'level', 'rust', 'recent'] as const).map((s) => (
-            <button key={s} onClick={() => setSort(s)} className={`rounded px-2 py-1 ${sort === s ? 'bg-view-accent text-[oklch(0.15_0.02_285)]' : 'bg-white/5 hover:bg-white/10'}`}>{s === 'rust' ? 'Rustiest' : s === 'recent' ? 'Recent' : s === 'level' ? 'Highest' : 'Tree'}</button>
-          ))}
-        </div>
+        {sorter}
         <table className="w-full text-sm">
           <thead className="text-left text-[11px] uppercase tracking-wider text-muted-foreground">
             <tr><th className="py-1">Skill</th><th>Level</th><th className="w-48">Progress</th><th className="pl-4">Sharpness</th><th>Last</th><th className="text-right">Quick log</th></tr>
@@ -281,6 +315,46 @@ function Ledger({ nodes, params, onPick, onQuickLog }: { nodes: Record<string, C
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+
+/** Phone ledger: one card per skill, the three quick-log buttons big enough for a thumb. */
+function LedgerCards({ rows, sort, sorter, params, onPick, onQuickLog, topInset }: {
+  rows: ComputedNode[]; sort: string; sorter: React.ReactNode; params: SkillParams; onPick: (id: string) => void; onQuickLog: (id: string, minutes: number) => void; topInset: number;
+}) {
+  return (
+    <div className="absolute inset-0 overflow-y-auto overscroll-contain px-3" style={{ paddingTop: topInset + 4, paddingBottom: bottomCalc(24) }}>
+      {sorter}
+      <ul className="space-y-1.5">
+        {rows.map((n) => {
+          const c = nodeColour(n.stats, n.hueResolved, params);
+          const cat = n.kind === 'category';
+          return (
+            <li key={n.id} className={`rounded-lg border px-3 py-2 ${cat ? 'border-white/15 bg-white/[0.05]' : 'border-white/5 bg-white/[0.02]'}`}
+              style={{ marginLeft: sort === 'tree' ? Math.min(3, n.depth) * 12 : 0 }}>
+              <button onClick={() => onPick(n.id)} className="sk-row flex w-full items-center gap-2 text-left">
+                <span className={cat ? 'h-3.5 w-3.5 shrink-0 rotate-45' : 'h-3 w-3 shrink-0 rounded-full'} style={{ background: c.fill, boxShadow: n.stats.glow > 0.2 ? `0 0 8px oklch(0.8 0.15 ${n.hueResolved} / ${n.stats.glow})` : undefined }} />
+                <span className={`min-w-0 flex-1 truncate ${cat ? 'font-display text-lg' : 'text-[15px]'}`}>{n.name}</span>
+                <span className="font-display text-lg" style={{ color: `oklch(0.85 0.1 ${n.hueResolved})` }}>{n.stats.xp > 0 ? `Lv ${n.stats.level}` : '—'}</span>
+              </button>
+              <div className="mt-1 h-1.5 rounded bg-black/50"><motion.div className="h-full rounded" initial={false} animate={{ width: `${n.stats.progress * 100}%` }} style={{ background: `oklch(0.75 0.13 ${n.hueResolved})` }} /></div>
+              <div className="mt-1 flex items-center justify-between text-[12px] text-muted-foreground">
+                <span>{n.stats.xp > 0 ? `${n.stats.stage} · ${Math.round(n.stats.sharpness * 100)}% ${sharpnessLabel(n.stats.sharpness)}` : 'Unpractised'}</span>
+                <span>{fmtAgo(n.stats.daysSince)}</span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {[15, 30, 60].map((m) => (
+                  <button key={m} onClick={() => onQuickLog(n.id, m)} aria-label={`Log ${m} minutes of ${n.name}`}
+                    className="tactile h-11 rounded-md border border-white/10 bg-white/[0.06] font-display text-base active:bg-white/20"
+                    style={{ color: `oklch(0.9 0.08 ${n.hueResolved})` }}>+{m}m</button>
+                ))}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
   type ComputedNode, type SkillEvent, type SkillParams,
 } from '@/lib/skills';
 import { iconFor } from './icons';
+import { MapSheet } from './MapSheet';
 
 type Props = {
   node: ComputedNode;
@@ -14,6 +15,9 @@ type Props = {
   events: (SkillEvent & { id: string })[];
   params: SkillParams;
   editing: boolean;
+  /** Render as a draggable bottom sheet (phones / iPad portrait) instead of the right-hand card. */
+  sheet?: boolean;
+  width?: number;
   onClose: () => void;
   onLog: (minutes: number, intensity: number, note: string) => Promise<void>;
   onMilestone: (name: string, framework: string | null, level: string | null, unlock: number | null, achieved: boolean) => Promise<void>;
@@ -63,17 +67,53 @@ export function DetailCard(p: Props) {
 
   const run = async (f: () => Promise<void>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };
 
-  return (
-    <motion.aside
-      key={n.id}
-      initial={{ x: 40, opacity: 0, rotate: 1.5 }} animate={{ x: 0, opacity: 1, rotate: 0 }} exit={{ x: 40, opacity: 0 }}
-      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-      className="absolute right-3 top-3 bottom-3 z-20 flex w-[360px] flex-col overflow-hidden rounded-xl border text-sm shadow-2xl"
-      style={{ borderColor: `oklch(0.6 0.1 ${hue} / 0.5)`, background: 'linear-gradient(180deg, oklch(0.19 0.03 285), oklch(0.14 0.02 285))', boxShadow: `0 0 0 1px oklch(0.1 0.01 280), 0 20px 60px -10px oklch(0.05 0.02 280), 0 0 40px -12px oklch(0.7 0.15 ${hue} / 0.5)` }}
-      data-testid="skill-card"
-    >
+  const log = (m: number) => run(() => p.onLog(m, intensity, note).then(() => setNote('')));
+  const frame = { borderColor: `oklch(0.6 0.1 ${hue} / 0.5)`, background: 'linear-gradient(180deg, oklch(0.19 0.03 285), oklch(0.14 0.02 285))' };
+
+  const logBlock = n.kind === 'milestone' ? null : (
+            <div className="rounded-lg border p-3" style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.35)`, background: 'oklch(0.12 0.02 285 / 0.6)' }}>
+              <div className="mb-2 font-display text-base" style={{ color: accent }}>Log practice</div>
+              {/* one-tap quick log at the chosen intensity: the thumb path on phones */}
+              <div className="mb-3 grid grid-cols-3 gap-2" aria-label="Quick log">
+                {[15, 30, 60].map((m) => (
+                  <button key={m} disabled={busy} onClick={() => log(m)} aria-label={`Quick log ${m} minutes`}
+                    className="tactile h-12 rounded-lg font-display text-lg disabled:opacity-50"
+                    style={{ background: `oklch(0.3 0.06 ${hue})`, color: `oklch(0.95 0.06 ${hue})`, boxShadow: `inset 0 1px 0 oklch(1 0 0 / 0.12), 0 0 0 1px oklch(0.6 0.1 ${hue} / 0.4)` }}>
+                    +{m}m
+                  </button>
+                ))}
+              </div>
+              <div className="mb-2 flex flex-wrap gap-1">
+                {MINUTES.map((m) => (
+                  <button key={m} onClick={() => setMinutes(m)} className="sk-chip tactile rounded-md px-2 py-1 text-xs"
+                    style={{ background: minutes === m ? `oklch(0.7 0.13 ${hue})` : 'oklch(0.25 0.02 285)', color: minutes === m ? 'oklch(0.15 0.02 285)' : undefined }}>{m}m</button>
+                ))}
+                <input type="number" inputMode="numeric" min={1} max={720} value={minutes} onChange={(e) => setMinutes(Math.max(1, Math.min(720, Number(e.target.value) || 1)))}
+                  className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-1 text-xs" aria-label="Minutes" />
+              </div>
+              <div className="mb-2 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Intensity">
+                {INTENSITY_LABELS.map((l, i) => (
+                  <button key={l} role="radio" aria-checked={intensity === i + 1} title={INTENSITY_HINTS[i]} onClick={() => setIntensity(i + 1)}
+                    className="sk-chip tactile rounded-md px-1 py-1.5 text-[11px] leading-tight"
+                    style={{ background: intensity === i + 1 ? `oklch(${0.45 + i * 0.1} 0.13 ${hue})` : 'oklch(0.22 0.02 285)', color: intensity === i + 1 && i >= 2 ? 'oklch(0.14 0.02 285)' : undefined }}>
+                    <span className="block">{'◆'.repeat(i + 1)}</span>{l}
+                  </button>
+                ))}
+              </div>
+              <div className="mb-2 text-[11px] text-muted-foreground">{INTENSITY_HINTS[intensity - 1]}</div>
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you work on? (optional)" enterKeyHint="send"
+                className="mb-2 w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-xs" onKeyDown={(e) => { if (e.key === 'Enter') { log(minutes); (e.target as HTMLInputElement).blur(); } }} />
+              <button disabled={busy} onClick={() => log(minutes)}
+                className="tactile min-h-11 w-full rounded-md py-2 font-display text-base disabled:opacity-50" data-testid="log-practice"
+                style={{ background: `linear-gradient(180deg, oklch(0.78 0.14 ${hue}), oklch(0.6 0.13 ${hue}))`, color: 'oklch(0.14 0.02 285)', boxShadow: `0 4px 14px -4px oklch(0.7 0.15 ${hue} / 0.6)` }}>
+                Channel {minutes} min · +{preview} XP
+              </button>
+            </div>
+  );
+
+  const content = (<>
       {/* header */}
-      <div className="relative flex items-start gap-3 border-b px-4 pb-3 pt-4" style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.3)` }}>
+      <div data-sheet-drag={p.sheet ? '' : undefined} className={`relative flex items-start gap-3 border-b px-4 pb-3 ${p.sheet ? 'touch-none pt-1' : 'pt-4'}`} style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.3)` }}>
         <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg" style={{ background: col.fill, boxShadow: `inset 0 1px 0 oklch(1 0 0 / 0.3), 0 0 ${8 + 18 * s.glow}px oklch(0.75 0.15 ${hue} / ${0.2 + 0.5 * s.glow})` }}>
           {n.kind === 'milestone' ? (n.status === 'achieved' ? <Star size={22} color={col.text} /> : <Lock size={20} color="oklch(0.8 0.02 280)" />) : <Icon size={22} color={col.text} />}
         </div>
@@ -84,10 +124,10 @@ export function DetailCard(p: Props) {
             {n.kind === 'milestone' ? (n.status === 'achieved' ? 'Milestone achieved' : n.status === 'available' ? 'Milestone available' : `Locked until ${parent?.name ?? 'parent'} Lv ${n.unlock_level}`) : `${s.stage}${s.anchorLabel ? ` · anchored by ${s.anchorLabel}` : ''}`}
           </div>
         </div>
-        <button onClick={p.onClose} className="rounded p-1 text-muted-foreground hover:bg-white/10 hover:text-foreground" aria-label="Close"><X size={18} /></button>
+        <button onClick={p.onClose} className="sk-close rounded p-1 text-muted-foreground hover:bg-white/10 hover:text-foreground" aria-label="Close"><X size={18} /></button>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3" style={p.sheet ? { paddingBottom: 24 } : undefined}>
         {n.kind !== 'milestone' && (
           <>
             {/* level + xp bar */}
@@ -109,6 +149,9 @@ export function DetailCard(p: Props) {
               </div>
             </div>
 
+            {/* phones: the practice form sits right under the level so the half-height sheet shows it */}
+            {p.sheet && logBlock}
+
             {/* stat chips */}
             <div className="grid grid-cols-3 gap-2 text-center">
               <Stat icon={<Gem size={14} />} label={s.xp > 0 ? sharpnessLabel(s.sharpness) : 'Unpractised'} value={s.xp > 0 ? `${Math.round(s.sharpness * 100)}%` : '—'} title={`Sharpness: forgetting curve since last practice. Stability ${Math.round(s.stabilityDays)} days (time until it drops to 90%). Rust never removes XP.`} hue={hue} bar={s.sharpness} />
@@ -127,41 +170,13 @@ export function DetailCard(p: Props) {
               </svg>
             </div>
 
-            {/* log practice */}
-            <div className="rounded-lg border p-3" style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.35)`, background: 'oklch(0.12 0.02 285 / 0.6)' }}>
-              <div className="mb-2 font-display text-base" style={{ color: accent }}>Log practice</div>
-              <div className="mb-2 flex flex-wrap gap-1">
-                {MINUTES.map((m) => (
-                  <button key={m} onClick={() => setMinutes(m)} className="tactile rounded-md px-2 py-1 text-xs"
-                    style={{ background: minutes === m ? `oklch(0.7 0.13 ${hue})` : 'oklch(0.25 0.02 285)', color: minutes === m ? 'oklch(0.15 0.02 285)' : undefined }}>{m}m</button>
-                ))}
-                <input type="number" min={1} max={720} value={minutes} onChange={(e) => setMinutes(Math.max(1, Math.min(720, Number(e.target.value) || 1)))}
-                  className="w-16 rounded-md border border-white/10 bg-black/30 px-2 py-1 text-xs" aria-label="Minutes" />
-              </div>
-              <div className="mb-2 grid grid-cols-4 gap-1" role="radiogroup" aria-label="Intensity">
-                {INTENSITY_LABELS.map((l, i) => (
-                  <button key={l} role="radio" aria-checked={intensity === i + 1} title={INTENSITY_HINTS[i]} onClick={() => setIntensity(i + 1)}
-                    className="tactile rounded-md px-1 py-1.5 text-[11px] leading-tight"
-                    style={{ background: intensity === i + 1 ? `oklch(${0.45 + i * 0.1} 0.13 ${hue})` : 'oklch(0.22 0.02 285)', color: intensity === i + 1 && i >= 2 ? 'oklch(0.14 0.02 285)' : undefined }}>
-                    <span className="block">{'◆'.repeat(i + 1)}</span>{l}
-                  </button>
-                ))}
-              </div>
-              <div className="mb-2 text-[11px] text-muted-foreground">{INTENSITY_HINTS[intensity - 1]}</div>
-              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you work on? (optional)"
-                className="mb-2 w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-xs" onKeyDown={(e) => { if (e.key === 'Enter') run(() => p.onLog(minutes, intensity, note).then(() => setNote(''))); }} />
-              <button disabled={busy} onClick={() => run(() => p.onLog(minutes, intensity, note).then(() => setNote('')))}
-                className="tactile w-full rounded-md py-2 font-display text-base disabled:opacity-50" data-testid="log-practice"
-                style={{ background: `linear-gradient(180deg, oklch(0.78 0.14 ${hue}), oklch(0.6 0.13 ${hue}))`, color: 'oklch(0.14 0.02 285)', boxShadow: `0 4px 14px -4px oklch(0.7 0.15 ${hue} / 0.6)` }}>
-                Channel {minutes} min · +{preview} XP
-              </button>
-            </div>
+            {!p.sheet && logBlock}
 
             {/* sub-skills */}
             {subskills.length > 0 && (
               <Section title="Sub-skills">
                 {subskills.map((c) => (
-                  <button key={c.id} onClick={() => p.onSelect(c.id)} className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-white/5">
+                  <button key={c.id} onClick={() => p.onSelect(c.id)} className="sk-row flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-white/5">
                     <span className="h-2.5 w-2.5 rounded-full" style={{ background: nodeColour(c.stats, c.hueResolved, p.params).fill }} />
                     <span className="flex-1 truncate">{c.name}</span>
                     <span className="font-display text-xs" style={{ color: accent }}>{c.stats.xp > 0 ? `Lv ${c.stats.level}` : '—'}</span>
@@ -171,7 +186,7 @@ export function DetailCard(p: Props) {
             )}
 
             {/* milestones */}
-            <Section title="Milestones" action={<button className="text-xs opacity-70 hover:opacity-100" style={{ color: accent }} onClick={() => setMsOpen((v) => !v)}><Plus size={12} className="inline" /> Add</button>}>
+            <Section title="Milestones" action={<button className="sk-chip text-xs opacity-70 hover:opacity-100" style={{ color: accent }} onClick={() => setMsOpen((v) => !v)}><Plus size={12} className="inline" /> Add</button>}>
               {milestones.length === 0 && !msOpen && <div className="text-xs text-muted-foreground">Gates on this branch: exams, finished pieces, shipped work.</div>}
               {milestones.map((m) => (
                 <div key={m.id} className="flex items-center gap-2 py-0.5">
@@ -179,7 +194,7 @@ export function DetailCard(p: Props) {
                   <button className="flex-1 truncate text-left hover:underline" onClick={() => p.onSelect(m.id)}>{m.name}</button>
                   {m.framework && <span className="rounded bg-white/5 px-1 text-[10px] text-muted-foreground"><Anchor size={9} className="inline" /> {m.framework} {m.framework_level}</span>}
                   {m.status !== 'achieved' && (
-                    <button disabled={busy} className="rounded px-1.5 py-0.5 text-[11px] hover:bg-white/10" style={{ color: accent }} onClick={() => run(() => p.onAchieve(m.id))} title="Mark achieved"><Check size={12} className="inline" /> Done</button>
+                    <button disabled={busy} className="sk-chip rounded px-1.5 py-0.5 text-[11px] hover:bg-white/10" style={{ color: accent }} onClick={() => run(() => p.onAchieve(m.id))} title="Mark achieved"><Check size={12} className="inline" /> Done</button>
                   )}
                 </div>
               ))}
@@ -274,12 +289,32 @@ export function DetailCard(p: Props) {
                   {e.note && <span className="block text-muted-foreground">{e.note}</span>}
                 </span>
                 <span className="text-[10px] text-muted-foreground/70">{e.source?.replace(/^agent:/, '⟡ ')}</span>
-                <button className="opacity-0 transition group-hover:opacity-70 hover:!opacity-100" title="Delete entry" onClick={() => { if (confirm('Delete this entry?')) void p.onDeleteEvent(e.id); }}><Trash2 size={11} /></button>
+                <button className="sk-hover-reveal sk-close -my-2 opacity-0 transition group-hover:opacity-70 hover:!opacity-100" title="Delete entry" aria-label="Delete entry" onClick={() => { if (confirm('Delete this entry?')) void p.onDeleteEvent(e.id); }}><Trash2 size={11} /></button>
               </div>
             );
           })}
         </Section>
       </div>
+  </>);
+
+  if (p.sheet) {
+    return (
+      <MapSheet label={`Skill: ${n.name}`} onClose={p.onClose} className="border border-b-0 text-sm"
+        style={{ ...frame, boxShadow: `0 -12px 40px -8px oklch(0.05 0.02 280), 0 0 30px -14px oklch(0.7 0.15 ${hue} / 0.5)` }}>
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="skill-card">{content}</div>
+      </MapSheet>
+    );
+  }
+  return (
+    <motion.aside
+      key={n.id}
+      initial={{ x: 40, opacity: 0, rotate: 1.5 }} animate={{ x: 0, opacity: 1, rotate: 0 }} exit={{ x: 40, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+      className="absolute right-3 top-3 bottom-3 z-20 flex w-[360px] flex-col overflow-hidden rounded-xl border text-sm shadow-2xl"
+      style={{ ...frame, width: p.width ?? 360, top: 'max(12px, env(safe-area-inset-top, 0px))', bottom: 'calc(12px + max(var(--app-bottom-inset, 0px), env(safe-area-inset-bottom, 0px)))', boxShadow: `0 0 0 1px oklch(0.1 0.01 280), 0 20px 60px -10px oklch(0.05 0.02 280), 0 0 40px -12px oklch(0.7 0.15 ${hue} / 0.5)` }}
+      data-testid="skill-card"
+    >
+      {content}
     </motion.aside>
   );
 }

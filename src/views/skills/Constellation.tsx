@@ -7,6 +7,7 @@ import { nodeColour, type ComputedNode, type SkillParams } from '@/lib/skills';
 import { iconFor } from './icons';
 import { layout, bounds, SIZE, RING, type Pt } from './layout';
 import type { SkillLink } from './api';
+import { bottomCalc, useMapGestures } from './mobile';
 
 export type Burst = { key: number; id: string; level: number };
 export type View = { tx: number; ty: number; k: number };
@@ -27,6 +28,16 @@ type Props = {
   core: { hours: number; days: number; levels: number };
   fitSignal: number;
   focusId: string | null;
+  /** Detail card is a bottom sheet (phones / iPad portrait) rather than a right-hand panel. */
+  sheet?: boolean;
+  /** Narrow phone: bigger on-screen labels, categories always labelled. */
+  narrow?: boolean;
+  /** Touch device: cheaper glow (gradients instead of blur filters), 44px hit targets. */
+  lite?: boolean;
+  /** Height of the floating top bar (px), so fit/focus keep nodes out from under it. */
+  topInset?: number;
+  /** Width of the side detail panel when it is open (px). */
+  panelWidth?: number;
 };
 
 const hexPath = (r: number) => Array.from({ length: 6 }, (_, i) => {
@@ -69,7 +80,18 @@ export function Constellation(p: Props) {
   const [view, setView] = useState<View>({ tx: 0, ty: 0, k: 0.6 });
   const [dragPos, setDragPos] = useState<Record<string, Pt>>({});
   const [hover, setHover] = useState<string | null>(null);
-  const gesture = useRef<{ kind: 'pan' | 'node'; id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
+  const gesture = useRef<{ kind: 'pan' | 'node'; id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; slop: number; vx?: number; vy?: number } | null>(null);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const topInset = p.topInset ?? 70;
+  const panelW = p.panelWidth ?? 380;
+  const mg = useMapGestures(svgRef, {
+    getView: () => ({ x: viewRef.current.tx, y: viewRef.current.ty, k: viewRef.current.k }),
+    setView: (v) => setView({ tx: v.x, ty: v.y, k: v.k }),
+    clampK: (k) => Math.min(2.5, Math.max(0.08, k)),
+    onPinchStart: () => { gesture.current = null; setDragPos({}); },
+    onDoubleTap: (_x, _y, t) => !!(t as Element | null)?.closest?.('g[data-skill]'),
+  });
 
   const { pos: basePos, edges } = useMemo(() => layout(p.nodes), [p.nodes]);
   const pos = useMemo(() => ({ ...basePos, ...dragPos }), [basePos, dragPos]);
@@ -77,24 +99,34 @@ export function Constellation(p: Props) {
 
   const fit = useCallback(() => {
     const el = svgRef.current; if (!el) return;
-    const b = bounds(basePos); const w = el.clientWidth, h = el.clientHeight - 130; // top bar + legend
-    const k = Math.min(1.2, Math.max(0.2, Math.min(w / (b.maxX - b.minX), h / (b.maxY - b.minY))));
-    setView({ k, tx: w / 2 - ((b.minX + b.maxX) / 2) * k, ty: 70 + h / 2 - ((b.minY + b.maxY) / 2) * k });
-  }, [basePos]);
+    const b = bounds(basePos);
+    const bottom = 60 + cssPx(el, '--app-bottom-inset'); // legend / zoom buttons / tab bar
+    const w = el.clientWidth - (p.narrow ? 16 : 0), h = el.clientHeight - topInset - bottom;
+    const k = Math.min(1.2, Math.max(p.narrow ? 0.08 : 0.2, Math.min(w / (b.maxX - b.minX), h / (b.maxY - b.minY))));
+    setView({ k, tx: el.clientWidth / 2 - ((b.minX + b.maxX) / 2) * k, ty: topInset + h / 2 - ((b.minY + b.maxY) / 2) * k });
+  }, [basePos, p.narrow, topInset]);
   const fitted = useRef(false);
   useEffect(() => { if (!fitted.current && Object.keys(basePos).length) { fitted.current = true; fit(); } }, [basePos, fit]);
   useEffect(() => { if (p.fitSignal) fit(); }, [p.fitSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const el = svgRef.current; if (!p.focusId || !el || !pos[p.focusId]) return;
-    const q = pos[p.focusId]; const k = Math.max(view.k, 0.85);
-    // Keep the node left of the detail card.
-    setView({ k, tx: (el.clientWidth - 380) / 2 - q.x * k, ty: el.clientHeight / 2 - q.y * k });
+    const q = pos[p.focusId]; const k = Math.max(view.k, p.narrow ? 0.6 : 0.85);
+    // Keep the node clear of the detail card: left of the side panel, or above the bottom sheet.
+    if (p.sheet) setView({ k, tx: el.clientWidth / 2 - q.x * k, ty: Math.max(topInset + 40, el.clientHeight * 0.27) - q.y * k });
+    else setView({ k, tx: (el.clientWidth - panelW) / 2 - q.x * k, ty: el.clientHeight / 2 - q.y * k });
   }, [p.focusId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep a newly selected node out from under the detail card.
   useEffect(() => {
     const el = svgRef.current; if (!p.selected || !el || !pos[p.selected]) return;
-    const q = pos[p.selected]; const sx = q.x * view.k + view.tx; const limit = el.clientWidth - 500;
+    const q = pos[p.selected]; const sx = q.x * view.k + view.tx; const sy = q.y * view.k + view.ty;
+    if (p.sheet) {
+      // Bottom sheet covers the lower half: lift the node into the visible top part.
+      const limit = el.clientHeight * 0.42;
+      if (sy > limit || sy < topInset) setView((v) => ({ ...v, ty: v.ty - (sy - Math.max(topInset + 40, el.clientHeight * 0.27)) }));
+      return;
+    }
+    const limit = el.clientWidth - panelW - 120;
     if (sx > limit) setView((v) => ({ ...v, tx: v.tx - (sx - limit) - 40 }));
   }, [p.selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -105,7 +137,8 @@ export function Constellation(p: Props) {
       e.preventDefault();
       const r = el.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top;
       setView((v) => {
-        const k = Math.min(2.5, Math.max(0.15, v.k * Math.exp(-e.deltaY * 0.0015)));
+        // ctrl+wheel = trackpad pinch in Chromium; it sends small deltas, so give it more gain.
+        const k = Math.min(2.5, Math.max(0.08, v.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))));
         return { k, tx: mx - ((mx - v.tx) / v.k) * k, ty: my - ((my - v.ty) / v.k) * k };
       });
     };
@@ -116,25 +149,32 @@ export function Constellation(p: Props) {
   const zoomBy = (f: number) => {
     const el = svgRef.current; if (!el) return;
     const mx = el.clientWidth / 2, my = el.clientHeight / 2;
-    setView((v) => { const k = Math.min(2.5, Math.max(0.15, v.k * f)); return { k, tx: mx - ((mx - v.tx) / v.k) * k, ty: my - ((my - v.ty) / v.k) * k }; });
+    setView((v) => { const k = Math.min(2.5, Math.max(0.08, v.k * f)); return { k, tx: mx - ((mx - v.tx) / v.k) * k, ty: my - ((my - v.ty) / v.k) * k }; });
   };
 
+  // Finger presses wobble more than a mouse: a bigger slop keeps taps as taps and pans as pans.
+  const slopFor = (e: RPointerEvent) => (e.pointerType === 'mouse' ? 4 : 9);
   const onBgDown = (e: RPointerEvent) => {
-    (e.target as Element).setPointerCapture?.(e.pointerId);
-    gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view.tx, oy: view.ty, moved: false };
+    if (mg.busy()) return;
+    try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
+    gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view.tx, oy: view.ty, moved: false, slop: slopFor(e) };
   };
   const onNodeDown = (e: RPointerEvent, id: string) => {
     e.stopPropagation();
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    if (mg.busy()) return;
+    try { (e.currentTarget as Element).setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
     const q = pos[id];
-    gesture.current = { kind: 'node', id, sx: e.clientX, sy: e.clientY, ox: q.x, oy: q.y, moved: false };
+    gesture.current = { kind: 'node', id, sx: e.clientX, sy: e.clientY, ox: q.x, oy: q.y, moved: false, slop: slopFor(e), vx: viewRef.current.tx, vy: viewRef.current.ty };
   };
   const onMove = (e: RPointerEvent) => {
     const g = gesture.current; if (!g) return;
+    if (mg.busy()) { gesture.current = null; setDragPos({}); return; }
     const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
-    if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
+    if (Math.abs(dx) + Math.abs(dy) > g.slop) g.moved = true;
     if (!g.moved) return;
-    if (g.kind === 'pan' || !p.editing || p.tool !== 'select') { if (g.kind === 'pan') setView((v) => ({ ...v, tx: g.ox + dx, ty: g.oy + dy })); return; }
+    // Dragging a node that can't move (not editing / connect tool) pans the map instead.
+    if (g.kind === 'node' && (!p.editing || p.tool !== 'select')) { gesture.current = { kind: 'pan', sx: g.sx, sy: g.sy, ox: g.vx ?? view.tx, oy: g.vy ?? view.ty, moved: true, slop: g.slop }; return; }
+    if (g.kind === 'pan') { setView((v) => ({ ...v, tx: g.ox + dx, ty: g.oy + dy })); return; }
     setDragPos((d) => ({ ...d, [g.id!]: { x: g.ox + dx / view.k, y: g.oy + dy / view.k } }));
   };
   const onUp = () => {
@@ -145,46 +185,26 @@ export function Constellation(p: Props) {
   };
 
   const list = Object.values(p.nodes);
-  const showLabels = view.k > 0.22;
-  const showMileLabels = view.k > 0.6;
+  // Zoom-dependent sizes use a quantised zoom (4 steps per doubling) so the memoised scene below only
+  // re-renders at those steps while pinching; panning never re-renders it (only the group transform changes).
+  const kq = Math.pow(2, Math.round(Math.log2(view.k) * 4) / 4);
+  // Phones: categories always labelled; skills once zoomed in enough that they don't collide.
+  const showLabels = p.narrow ? kq > 0.26 : kq > 0.22;
+  const showMileLabels = kq > 0.6;
   // Labels keep a readable on-screen size when zoomed out (world size grows as you zoom out).
-  const ls = Math.min(2.4, Math.max(0.55, 0.8 / view.k));
+  const ls = p.narrow ? Math.min(3.6, Math.max(0.6, 0.95 / kq)) : Math.min(2.4, Math.max(0.55, 0.8 / kq));
+  const halos = useMemo(() => (p.lite ? [...new Set(Object.values(p.nodes).map((n) => Math.round(n.hueResolved)))] : []), [p.lite, p.nodes]);
+  const stars = useMemo(() => STARS.map((s, i) => <circle key={i} cx={s.x} cy={s.y} r={s.r} fill="oklch(0.9 0.03 280)" opacity={s.o} pointerEvents="none" />), []);
 
-  const edgeEls = [
+  const edgeEls = useMemo(() => [
     ...edges.map((e) => ({ ...e, key: `${e.from}>${e.to}` })),
     ...p.links.filter((l) => p.nodes[l.a] && p.nodes[l.b]).map((l) => ({ from: l.a, to: l.b, kind: 'link' as const, key: `link:${l.id}`, linkId: l.id })),
-  ];
+  ], [edges, p.links, p.nodes]);
 
-  return (
-    <div className="relative h-full w-full">
-      <svg
-        ref={svgRef}
-        className="h-full w-full touch-none select-none"
-        style={{ cursor: gesture.current?.kind === 'pan' ? 'grabbing' : 'grab' }}
-        onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-        role="application" aria-label="Skill tree constellation"
-      >
-        <defs>
-          <radialGradient id="sk-vignette" cx="50%" cy="50%" r="75%">
-            <stop offset="0%" stopColor="oklch(0.2 0.04 290)" />
-            <stop offset="60%" stopColor="oklch(0.13 0.025 285)" />
-            <stop offset="100%" stopColor="oklch(0.08 0.015 280)" />
-          </radialGradient>
-          <filter id="sk-glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="14" /></filter>
-          <filter id="sk-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" /></filter>
-          <radialGradient id="sk-facet" cx="35%" cy="30%" r="80%">
-            <stop offset="0%" stopColor="white" stopOpacity="0.55" />
-            <stop offset="45%" stopColor="white" stopOpacity="0.06" />
-            <stop offset="100%" stopColor="black" stopOpacity="0.35" />
-          </radialGradient>
-          <pattern id="sk-hex" width="56" height="97" patternUnits="userSpaceOnUse" patternTransform="scale(1.4)">
-            <path d="M28 0 L56 16 L56 48 L28 64 L0 48 L0 16 Z M28 64 L28 97" fill="none" stroke="oklch(0.6 0.08 290 / 0.06)" strokeWidth="1" />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill="url(#sk-vignette)" onPointerDown={onBgDown} />
-        <g transform={`translate(${view.tx},${view.ty}) scale(${view.k})`}>
+
+  const scene = useMemo(() => (<>
           <rect x={-2400} y={-2400} width={4800} height={4800} fill="url(#sk-hex)" pointerEvents="none" />
-          {STARS.map((s, i) => <circle key={i} cx={s.x} cy={s.y} r={s.r} fill="oklch(0.9 0.03 280)" opacity={s.o} pointerEvents="none" />)}
+          {stars}
 
           {/* Orbits through the category ring (PoE class-start ring / sphere-grid rails) */}
           <g pointerEvents="none" fill="none">
@@ -240,10 +260,12 @@ export function Constellation(p: Props) {
             const q = pos[n.id]; if (!q) return null;
             return (
               <g key={n.id} transform={`translate(${q.x},${q.y})`} data-skill={n.name}
-                onPointerDown={(e) => onNodeDown(e, n.id)} onPointerEnter={() => setHover(n.id)} onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
+                onPointerDown={(e) => onNodeDown(e, n.id)} onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(n.id); }} onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
                 style={{ cursor: p.editing && p.tool === 'select' ? 'move' : 'pointer' }}>
+                {/* finger-sized hit area (>= 44px on screen, capped so neighbours stay tappable) */}
+                {p.lite && <circle r={Math.min(SIZE[n.kind] * 2.2, Math.max(SIZE[n.kind] + 8, 22 / kq))} fill="transparent" />}
                 <NodeShape n={n} icon={rootIcon(p.nodes, n)} ls={ls} params={p.params} selected={p.selected === n.id} hovered={hover === n.id} connecting={p.connectFrom === n.id}
-                  showLabel={n.kind === 'milestone' ? showMileLabels || hover === n.id || p.selected === n.id : showLabels} reduce={!!reduce} />
+                  showLabel={n.kind === 'milestone' ? showMileLabels || hover === n.id || p.selected === n.id : n.kind === 'category' && p.narrow ? true : showLabels} reduce={!!reduce} lite={!!p.lite} />
               </g>
             );
           })}
@@ -256,7 +278,7 @@ export function Constellation(p: Props) {
               return (
                 <g key={b.key} transform={`translate(${q.x},${q.y})`} pointerEvents="none">
                   {/* ignition: the crystal flares white-hot, then settles into its new colour */}
-                  <motion.circle r={r0 * 2.2 * big} fill={`oklch(0.95 0.12 ${hue})`} filter="url(#sk-glow)"
+                  <motion.circle r={r0 * (p.lite ? 3 : 2.2) * big} fill={p.lite ? `url(#sk-halo-${Math.round(hue)})` : `oklch(0.95 0.12 ${hue})`} filter={p.lite ? undefined : 'url(#sk-glow)'}
                     initial={{ opacity: 1 }} animate={{ opacity: 0 }} transition={{ duration: reduce ? 0.01 : 1.8, ease: 'easeOut' }} />
                   <motion.circle r={r0 * 1.05} fill="oklch(0.99 0.03 90)"
                     initial={{ opacity: 0.95 }} animate={{ opacity: 0 }} transition={{ duration: reduce ? 0.01 : 0.9, ease: 'easeIn' }} />
@@ -266,8 +288,8 @@ export function Constellation(p: Props) {
                       transition={{ duration: reduce ? 0.01 : 1.4, delay: reduce ? 0 : d, ease: 'easeOut' }} />
                   ))}
                   {/* crystal shards */}
-                  {Array.from({ length: 10 }, (_, i) => {
-                    const a = (i / 10) * Math.PI * 2 + 0.3; const c = Math.cos(a), s = Math.sin(a);
+                  {Array.from({ length: p.lite ? 6 : 10 }, (_, i) => {
+                    const a = (i / (p.lite ? 6 : 10)) * Math.PI * 2 + 0.3; const c = Math.cos(a), s = Math.sin(a);
                     return (
                       <motion.path key={`s${i}`} d={`M0,${-3 * big} L${10 * big},0 L0,${3 * big} L${-4 * big},0 Z`} fill={`oklch(0.94 0.12 ${hue})`}
                         initial={{ x: c * r0, y: s * r0, rotate: (a * 180) / Math.PI, opacity: 1, scale: 1 }} animate={{ x: c * r0 * 4.2 * big, y: s * r0 * 4.2 * big, rotate: (a * 180) / Math.PI, opacity: 0, scale: 0.4 }}
@@ -282,17 +304,62 @@ export function Constellation(p: Props) {
               );
             })}
           </AnimatePresence>
+  </>), // eslint-disable-next-line react-hooks/exhaustive-deps
+  [edgeEls, pos, p.nodes, p.params, p.selected, p.connectFrom, p.editing, p.tool, p.lite, p.bursts, p.core, hover, ls, kq, showLabels, showMileLabels, reduce, stars]);
+
+  return (
+    <div className="relative h-full w-full">
+      <svg
+        ref={svgRef}
+        className="sk-map h-full w-full touch-none select-none"
+        style={{ cursor: gesture.current?.kind === 'pan' ? 'grabbing' : 'grab' }}
+        onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        role="application" aria-label="Skill tree constellation"
+      >
+        <defs>
+          <radialGradient id="sk-vignette" cx="50%" cy="50%" r="75%">
+            <stop offset="0%" stopColor="oklch(0.2 0.04 290)" />
+            <stop offset="60%" stopColor="oklch(0.13 0.025 285)" />
+            <stop offset="100%" stopColor="oklch(0.08 0.015 280)" />
+          </radialGradient>
+          <filter id="sk-glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="14" /></filter>
+          <filter id="sk-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" /></filter>
+          <radialGradient id="sk-facet" cx="35%" cy="30%" r="80%">
+            <stop offset="0%" stopColor="white" stopOpacity="0.55" />
+            <stop offset="45%" stopColor="white" stopOpacity="0.06" />
+            <stop offset="100%" stopColor="black" stopOpacity="0.35" />
+          </radialGradient>
+          {halos.map((h) => (
+            <radialGradient key={h} id={`sk-halo-${h}`}>
+              <stop offset="0%" stopColor={`oklch(0.85 0.15 ${h})`} stopOpacity={0.9} />
+              <stop offset="45%" stopColor={`oklch(0.8 0.15 ${h})`} stopOpacity={0.35} />
+              <stop offset="100%" stopColor={`oklch(0.8 0.15 ${h})`} stopOpacity={0} />
+            </radialGradient>
+          ))}
+          <pattern id="sk-hex" width="56" height="97" patternUnits="userSpaceOnUse" patternTransform="scale(1.4)">
+            <path d="M28 0 L56 16 L56 48 L28 64 L0 48 L0 16 Z M28 64 L28 97" fill="none" stroke="oklch(0.6 0.08 290 / 0.06)" strokeWidth="1" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#sk-vignette)" onPointerDown={onBgDown} />
+        <g transform={`translate(${view.tx},${view.ty}) scale(${view.k})`}>
+          {scene}
         </g>
       </svg>
 
       {/* Zoom controls */}
-      <div className="absolute bottom-4 left-4 flex flex-col gap-1 rounded-md border border-border/60 bg-black/40 p-1 text-sm" style={{ backdropFilter: 'none' }}>
-        <button className="tactile h-8 w-8 rounded text-foreground/80 hover:bg-white/10" onClick={() => zoomBy(1.25)} aria-label="Zoom in">+</button>
-        <button className="tactile h-8 w-8 rounded text-foreground/80 hover:bg-white/10" onClick={() => zoomBy(0.8)} aria-label="Zoom out">−</button>
-        <button className="tactile h-8 w-8 rounded text-[10px] text-foreground/80 hover:bg-white/10" onClick={fit} aria-label="Fit all">FIT</button>
+      <div className="absolute left-4 flex flex-col gap-1 rounded-md border border-border/60 bg-black/40 p-1 text-sm" style={{ backdropFilter: 'none', bottom: bottomCalc(16) }}>
+        <button className="sk-zoom tactile h-8 w-8 rounded text-foreground/80 hover:bg-white/10" onClick={() => zoomBy(1.25)} aria-label="Zoom in">+</button>
+        <button className="sk-zoom tactile h-8 w-8 rounded text-foreground/80 hover:bg-white/10" onClick={() => zoomBy(0.8)} aria-label="Zoom out">−</button>
+        <button className="sk-zoom sk-zoom-fit tactile h-8 w-8 rounded text-[10px] text-foreground/80 hover:bg-white/10" onClick={fit} aria-label="Fit all">FIT</button>
       </div>
     </div>
   );
+}
+
+/** A CSS length custom property (e.g. the shell's --app-bottom-inset) in px; 0 when unset. */
+function cssPx(el: Element, name: string) {
+  const v = parseFloat(getComputedStyle(el).getPropertyValue(name));
+  return Number.isFinite(v) ? v : 0;
 }
 
 function rootIcon(nodes: Record<string, ComputedNode>, n: ComputedNode) {
@@ -301,8 +368,8 @@ function rootIcon(nodes: Record<string, ComputedNode>, n: ComputedNode) {
   return iconFor(cur.name, cur.icon);
 }
 
-function NodeShape({ n, icon: Icon, ls, params, selected, hovered, connecting, showLabel, reduce }: {
-  n: ComputedNode; icon: ReturnType<typeof iconFor>; ls: number; params: SkillParams; selected: boolean; hovered: boolean; connecting: boolean; showLabel: boolean; reduce: boolean;
+function NodeShape({ n, icon: Icon, ls, params, selected, hovered, connecting, showLabel, reduce, lite }: {
+  n: ComputedNode; icon: ReturnType<typeof iconFor>; ls: number; params: SkillParams; selected: boolean; hovered: boolean; connecting: boolean; showLabel: boolean; reduce: boolean; lite: boolean;
 }) {
   const s = n.stats; const hue = n.hueResolved; const r = SIZE[n.kind];
   const col = nodeColour(s, hue, params);
@@ -314,7 +381,9 @@ function NodeShape({ n, icon: Icon, ls, params, selected, hovered, connecting, s
     const stroke = st === 'achieved' ? `oklch(0.96 0.08 ${hue})` : st === 'available' ? `oklch(0.75 0.14 ${hue})` : 'oklch(0.42 0.02 280)';
     return (
       <g>
-        {st === 'achieved' && <path d={diamond(r * 1.9)} fill={`oklch(0.8 0.15 ${hue})`} opacity={0.35} filter="url(#sk-glow)" />}
+        {st === 'achieved' && (lite
+          ? <circle r={r * 2.4} fill={`url(#sk-halo-${Math.round(hue)})`} opacity={0.55} />
+          : <path d={diamond(r * 1.9)} fill={`oklch(0.8 0.15 ${hue})`} opacity={0.35} filter="url(#sk-glow)" />)}
         {st === 'available' && !reduce && <path d={diamond(r + 6)} fill="none" stroke={stroke} strokeWidth={1.5} className="sk-pulse" />}
         <path d={diamond(r + 5)} fill="none" stroke={ring} strokeWidth={2.5} />
         <path d={diamond(r)} fill={fill} stroke={stroke} strokeWidth={2} strokeDasharray={st === 'locked' ? '3 3' : undefined} />
@@ -339,7 +408,11 @@ function NodeShape({ n, icon: Icon, ls, params, selected, hovered, connecting, s
   const rusty = !dormant && s.sharpness < 0.55;
   return (
     <g>
-      {!dormant && s.glow > 0.05 && (
+      {!dormant && s.glow > 0.05 && lite && (
+        // Touch devices: a radial-gradient halo instead of a live Gaussian blur (much cheaper to repaint while panning).
+        <circle r={r * 2.3} fill={`url(#sk-halo-${Math.round(hue)})`} opacity={0.25 + 0.6 * s.glow} className={!reduce && s.glow > 0.5 ? 'sk-breathe' : ''} />
+      )}
+      {!dormant && s.glow > 0.05 && !lite && (
         <circle r={r * 1.5} fill={`oklch(${Math.min(0.9, col.L + 0.1)} ${Math.max(0.1, col.C)} ${hue})`} opacity={0.15 + 0.55 * s.glow} filter="url(#sk-glow)" className={!reduce && s.glow > 0.5 ? 'sk-breathe' : ''} />
       )}
       {/* progress-to-next-level ring */}
