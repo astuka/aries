@@ -1,8 +1,8 @@
 // The toolbox drawer that slides out of the table edge, and the numbered notes pad.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { motion } from 'motion/react';
-import { ArrowUpRight, Check, ChevronDown, ChevronUp, Circle, Hand, Maximize, Minus, MousePointer2, NotebookPen, PenLine, Plus, Pointer, PointerOff, Redo2, Square, Trash2, Type, Undo2, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, ChevronUp, Circle, Hand, Maximize, Minus, MousePointer2, NotebookPen, PenLine, Pencil, Plus, Pointer, PointerOff, Redo2, Square, Trash2, Type, Undo2, X } from 'lucide-react';
 import { useVisualViewport } from '@/views/library/touch';
 import { COLORS, COLOR_NAMES, STROKES, legendLine, type ColorName, type Shape } from '@/lib/reviews';
 import type { Tool } from './photo';
@@ -95,7 +95,21 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
   opener?: boolean;
 }) {
   const refs = useRef<Record<string, HTMLTextAreaElement | null>>({});
-  useEffect(() => { if (focusId) setTimeout(() => refs.current[focusId]?.focus(), 30); }, [focusId]);
+  // The row being written: a one-line field. Every other row shows its whole comment, wrapped. Enter commits.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const edit = (id: string) => {
+    setSelectedId(id);
+    flushSync(() => setEditingId(id));           // render the field, then focus inside the same tap (iOS keyboard)
+    const el = refs.current[id];
+    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+  };
+  useEffect(() => { if (focusId) setTimeout(() => edit(focusId), 30); }, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Enter / Done: keep the text, drop the "active" look (row highlight + dashed box on the mark). */
+  const finish = (id: string) => {
+    refs.current[id]?.blur();
+    setEditingId((e) => (e === id ? null : e));
+    setSelectedId(null);
+  };
   const empty = !shapes.length && !verdict.trim();
   if (sheetBottom !== undefined && !(collapsed && opener)) {
     if (collapsed) return null;
@@ -136,29 +150,58 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
         <label className="text-[11px] uppercase tracking-wider opacity-60">Overall note (optional)</label>
         <textarea value={verdict} onChange={(e) => setVerdict(e.target.value)} rows={2} placeholder="e.g. Good, but fix the marked bits"
           className="mb-2 mt-0.5 w-full resize-y rounded border border-[hsl(var(--paper-edge))] bg-white/50 px-2 py-1 text-sm outline-none focus:border-[hsl(var(--view-accent))] pointer-coarse:text-[16px]" data-testid="verdict" />
-        {shapes.map((s, i) => (
-          <div key={s.id} onClick={() => setSelectedId(s.id)}
-            className={`mb-1.5 flex gap-2 rounded px-1 py-1 ${selectedId === s.id ? 'bg-[hsl(var(--view-accent)/0.18)] ring-1 ring-[hsl(var(--view-accent))]' : ''}`}>
-            <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-white text-xs font-bold shadow"
-              style={{ background: COLORS[s.color], color: s.color === 'yellow' || s.color === 'white' ? '#111' : '#fff', borderColor: s.color === 'white' ? '#111' : '#fff' }}>{i + 1}</span>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between text-[11px] opacity-60">
-                <span className="truncate">{legendLine({ ...s, n: i + 1, comment: '' }).replace(/^\d+\.\s/, '').replace(/:\s*$/, '')}</span>
-                <button onClick={(e) => { e.stopPropagation(); onDelete(s.id); }} className="ml-1 shrink-0 opacity-50 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Delete mark"><Trash2 className="h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4" /></button>
+        {shapes.map((s, i) => {
+          const writing = editingId === s.id;
+          const active = writing || selectedId === s.id;
+          const comment = s.comment ?? '';
+          return (
+            <div key={s.id} onClick={() => { if (!writing) edit(s.id); }} data-testid={`note-${i + 1}`} data-state={writing ? 'editing' : 'done'}
+              className={`group/note mb-1.5 flex cursor-text gap-2 rounded px-1 py-1 ${active ? 'bg-[hsl(var(--view-accent)/0.18)] ring-1 ring-[hsl(var(--view-accent))]' : ''}`}>
+              <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-white text-xs font-bold shadow"
+                style={{ background: COLORS[s.color], color: s.color === 'yellow' || s.color === 'white' ? '#111' : '#fff', borderColor: s.color === 'white' ? '#111' : '#fff' }}>{i + 1}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1 text-[11px] opacity-60">
+                  <span className="truncate">{legendLine({ ...s, n: i + 1, comment: '' }).replace(/^\d+\.\s/, '').replace(/:\s*$/, '')}</span>
+                  <span className="flex shrink-0 items-center">
+                    {!writing && (
+                      <button onClick={(e) => { e.stopPropagation(); edit(s.id); }} className="opacity-50 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Edit comment" title="Edit comment" data-testid={`edit-${i + 1}`}>
+                        <Pencil className="h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4" />
+                      </button>
+                    )}
+                    {writing && (
+                      <button onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); finish(s.id); }} className="opacity-70 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Done" title="Done (Enter)">
+                        <Check className="h-3.5 w-3.5 pointer-coarse:h-4 pointer-coarse:w-4" />
+                      </button>
+                    )}
+                    <button onClick={(e) => { e.stopPropagation(); onDelete(s.id); }} className="ml-1 opacity-50 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Delete mark"><Trash2 className="h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4" /></button>
+                  </span>
+                </div>
+                {writing ? (
+                  <textarea
+                    ref={(el) => { refs.current[s.id] = el; }}
+                    value={comment}
+                    onChange={(e) => onComment(s.id, e.target.value)}
+                    onFocus={onCommentFocus}
+                    onBlur={() => { onCommentBlur(); setEditingId((e) => (e === s.id ? null : e)); }}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(s.id); }
+                      else if (e.key === 'Escape') { e.preventDefault(); finish(s.id); }
+                    }}
+                    rows={1} wrap="off" enterKeyHint="done"
+                    placeholder={s.type === 'text' ? 'Extra comment (optional)' : 'What about it? Enter to finish'}
+                    className="block w-full resize-none overflow-hidden whitespace-pre bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50 pointer-coarse:text-[16px]"
+                    data-testid={`comment-${i + 1}`}
+                  />
+                ) : comment.trim() ? (
+                  <p className="whitespace-pre-wrap break-words text-sm leading-[28px]" data-testid={`comment-text-${i + 1}`}>{comment}</p>
+                ) : (
+                  <p className="text-sm italic leading-[28px] opacity-45">{s.type === 'text' ? 'No extra comment' : 'No comment · tap to add'}</p>
+                )}
               </div>
-              <textarea
-                ref={(el) => { refs.current[s.id] = el; }}
-                value={s.comment ?? ''}
-                onChange={(e) => onComment(s.id, e.target.value)}
-                onFocus={onCommentFocus} onBlur={onCommentBlur}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); } }}
-                rows={1} placeholder={s.type === 'text' ? 'Extra comment (optional)' : 'What about it?'}
-                className="w-full resize-none bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50 pointer-coarse:text-[16px]"
-                data-testid={`comment-${i + 1}`}
-              />
             </div>
-          </div>
-        ))}
+          );
+        })}
         {empty && <p className="py-2 text-sm italic opacity-60">No marks yet. Throw it north as-is and it counts as approved.</p>}
       </>
     );
@@ -317,6 +360,9 @@ export function CommentSheet({ shape, index, bottom, onComment, onFocus, onBlur,
   shape: Shape; index: number; bottom: number;
   onComment: (text: string) => void; onFocus: () => void; onBlur: () => void; onDelete: () => void; onClose: () => void;
 }) {
+  const ta = useRef<HTMLTextAreaElement>(null);
+  /** Done = Enter: keep the comment, close the sheet, deselect the mark (no more active styling). */
+  const done = () => { ta.current?.blur(); onClose(); };
   return (
     <Sheet label={`Comment on mark ${index + 1}`} bottom={bottom}>
       <div className="flex items-center gap-2 px-3 pt-1.5">
@@ -326,12 +372,14 @@ export function CommentSheet({ shape, index, bottom, onComment, onFocus, onBlur,
         <button onClick={onDelete} className="grid h-11 w-11 place-items-center rounded-full opacity-70" aria-label="Delete mark"><Trash2 className="h-5 w-5" /></button>
         <button onClick={onClose} className="grid h-11 w-11 place-items-center rounded-full opacity-70" aria-label="Close comment"><ChevronDown className="h-5 w-5" /></button>
       </div>
-      <div className="px-3 pb-3">
-        <textarea value={shape.comment ?? ''} onChange={(e) => onComment(e.target.value)} onFocus={onFocus} onBlur={onBlur} rows={2}
+      <div className="flex items-center gap-2 px-3 pb-3">
+        <textarea ref={ta} value={shape.comment ?? ''} onChange={(e) => onComment(e.target.value)} onFocus={onFocus} onBlur={onBlur} rows={1} wrap="off"
           placeholder={shape.type === 'text' ? 'Extra comment (optional)' : 'What about it? (optional)'} enterKeyHint="done"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); (e.target as HTMLTextAreaElement).blur(); onClose(); } }}
-          className="w-full resize-none rounded-md border border-[hsl(var(--paper-edge))] bg-white/60 px-2 py-2 text-[16px] leading-snug outline-none focus:border-[hsl(var(--view-accent))]"
+          onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(); } }}
+          className="h-11 min-w-0 flex-1 resize-none overflow-hidden whitespace-pre rounded-md border border-[hsl(var(--paper-edge))] bg-white/60 px-2 py-2 text-[16px] leading-snug outline-none focus:border-[hsl(var(--view-accent))]"
           data-testid="comment-sheet" />
+        <button onMouseDown={(e) => e.preventDefault()} onClick={done} data-testid="comment-done"
+          className="tactile inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-[hsl(var(--view-accent))] px-4 font-semibold text-stone-950"><Check className="h-4 w-4" />Done</button>
       </div>
     </Sheet>
   );

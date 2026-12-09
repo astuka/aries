@@ -2,14 +2,15 @@
 // north (reviewed; no marks + no note = approved) or west (archive: nothing to say / covered elsewhere).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, ArrowUp, ImagePlus, Layers, Loader2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, Coins, ImagePlus, Layers, Loader2 } from 'lucide-react';
 import {
-  COLOR_NAMES, STROKES, downloadImage, listReviews, normalizeShapes, prepareUpload, saveReviewed, setReviewStatus, signedUrls,
-  subscribeReviews, uploadReview, type ColorName, type Review, type Shape,
+  COLOR_NAMES, STROKES, claimReviewGold, downloadImage, listReviews, normalizeShapes, prepareUpload, refundReviewGold, saveReviewed,
+  setReviewStatus, signedUrls, subscribeReviews, uploadReview, type ColorName, type Review, type ReviewStatus, type Shape,
 } from '@/lib/reviews';
+import { useUser } from '@/hooks/use-user';
 import { useCoarse, useWidth } from '@/views/library/touch';
 import { PhotoStage, type Dir, type StageApi, type Tool } from './photo';
-import { FanOut, Pile, PileStrip, Stack } from './piles';
+import { FanOut, Pile, PileStrip, ProcessedTray, Stack } from './piles';
 import { CommentSheet, NotesPad, Toolbox, TouchToolbar, TOOLS } from './toolbox';
 import { flattenReview } from './flatten';
 import './desk.css';
@@ -17,9 +18,13 @@ import './desk.css';
 type Active = { review: Review; blob: Blob; url: string; W: number; H: number; enterFrom: Dir | 'none' };
 type Hist = { past: Shape[][]; present: Shape[]; future: Shape[][] };
 type Toast = { id: number; msg: string; undo?: () => void; error?: boolean };
+/** A stack print fetched and decoded ahead of time, so taking it is instant. */
+type Pre = { blob: Blob; url: string; W: number; H: number; img: HTMLImageElement };
+type Fan = 'north' | 'west' | 'east' | 'processed';
 
 const DRAFT = (id: string) => `aries.review.draft.${id}`;
 const byNewest = (a: Review, b: Review) => (b.reviewed_at ?? b.updated_at).localeCompare(a.reviewed_at ?? a.updated_at);
+const byProcessed = (a: Review, b: Review) => (b.processed_at ?? b.updated_at).localeCompare(a.processed_at ?? a.updated_at);
 const TEXT_SIZES: Record<number, number> = { 1: 0.035, 2: 0.05, 4: 0.075 };
 
 export function ReviewsView() {
@@ -38,7 +43,10 @@ export function ReviewsView() {
   const [toolboxOpen, setToolboxOpen] = useState(true);
   const [notesCollapsed, setNotesCollapsed] = useState(false);
   const [zoom, setZoom] = useState(100);
-  const [fan, setFan] = useState<null | 'north' | 'west' | 'east'>(null);
+  const [fan, setFan] = useState<null | Fan>(null);
+  const [pickedId, setPickedId] = useState<string | null>(null); // taken off the stack, still opening
+  const [coin, setCoin] = useState<{ n: number; amount: number } | null>(null);
+  const { updateGold } = useUser();
   const [toast, setToast] = useState<Toast | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
@@ -100,16 +108,67 @@ export function ReviewsView() {
   }, [reload]);
 
   const activeId = active?.review.id;
-  const inbox = useMemo(() => reviews.filter((r) => r.status === 'inbox' && r.id !== activeId), [reviews, activeId]);
+  // The print in your hand leaves the stack the moment you take it (pickedId), before it has finished opening.
+  const inbox = useMemo(() => reviews.filter((r) => r.status === 'inbox' && r.id !== activeId && r.id !== pickedId), [reviews, activeId, pickedId]);
   const north = useMemo(() => reviews.filter((r) => r.status === 'reviewed' && r.id !== activeId).sort(byNewest), [reviews, activeId]);
   const west = useMemo(() => reviews.filter((r) => r.status === 'archived' && r.id !== activeId).sort(byNewest), [reviews, activeId]);
+  const processed = useMemo(() => reviews.filter((r) => r.status === 'processed' && r.id !== activeId).sort(byProcessed), [reviews, activeId]);
+
+  // ---------- instant stack: fetch + decode the next few prints before you reach for them ----------
+  const preload = useRef(new Map<string, Promise<Pre | null>>());
+  const ready = useRef(new Map<string, Pre>());
+  const [readyUrls, setReadyUrls] = useState<Record<string, string>>({}); // image_path -> decoded object URL
+  const PRELOAD = coarse ? 2 : 3;
+  const warm = useCallback((r: Review) => {
+    if (preload.current.has(r.id)) return preload.current.get(r.id)!;
+    const box: { job?: Promise<Pre | null> } = {};
+    const job = (async (): Promise<Pre | null> => {
+      try {
+        const blob = await downloadImage(r.image_path);
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.src = url;
+        await img.decode().catch(() => {});
+        const pre: Pre = { blob, url, W: r.width || img.naturalWidth, H: r.height || img.naturalHeight, img };
+        if (!pre.W || !pre.H) { URL.revokeObjectURL(url); throw new Error('no size'); }
+        if (preload.current.get(r.id) !== box.job) { URL.revokeObjectURL(url); return null; } // evicted meanwhile
+        ready.current.set(r.id, pre);
+        setReadyUrls((o) => ({ ...o, [r.image_path]: url }));
+        return pre;
+      } catch {
+        preload.current.delete(r.id);
+        return null;
+      }
+    })();
+    box.job = job;
+    preload.current.set(r.id, job);
+    return job;
+  }, []);
+  const forget = useCallback((id: string, path: string | undefined, revoke: boolean) => {
+    const pre = ready.current.get(id);
+    preload.current.delete(id); ready.current.delete(id);
+    if (path) setReadyUrls((o) => { if (!(path in o)) return o; const n = { ...o }; delete n[path]; return n; });
+    if (pre && revoke) URL.revokeObjectURL(pre.url);
+    return pre;
+  }, []);
+  useEffect(() => {
+    const want = inbox.slice(0, PRELOAD);
+    want.forEach((r) => { warm(r); });
+    const keep = new Set(want.map((r) => r.id));
+    for (const id of [...ready.current.keys()]) {
+      if (keep.has(id) || id === pickedId) continue;
+      forget(id, reviews.find((r) => r.id === id)?.image_path, true);
+    }
+  }, [inbox, PRELOAD, warm, forget, pickedId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { for (const p of ready.current.values()) URL.revokeObjectURL(p.url); }, []);
+  const stackUrls = useMemo(() => ({ ...urls, ...readyUrls }), [urls, readyUrls]);
 
   // Signed thumbnails for what's visible on the piles.
   useEffect(() => {
-    const vis = [...inbox.slice(0, 6), ...north.slice(0, 5), ...west.slice(0, 5)];
-    const need = vis.map((r) => (r.status === 'reviewed' && r.annotated_path) || r.image_path).filter((p) => !urls[p]);
+    const vis = [...inbox.slice(0, 6), ...north.slice(0, 5), ...west.slice(0, 5), ...processed.slice(0, 3)];
+    const need = vis.map((r) => ((r.status === 'reviewed' || r.status === 'processed') && r.annotated_path) || r.image_path).filter((p) => !urls[p]);
     if (need.length) signedUrls(need).then((u) => setUrls((o) => ({ ...o, ...u }))).catch(() => {});
-  }, [inbox, north, west]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [inbox, north, west, processed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- history ----------
   const live = useCallback((next: Shape[]) => setHist((h) => ({ ...h, present: next })), []);
@@ -132,30 +191,50 @@ export function ReviewsView() {
 
   // ---------- taking prints ----------
   const loadingRef = useRef<string | null>(null);
+  const open = (r: Review, row: Review, pre: { blob: Blob; url: string; W: number; H: number }, from: Dir | 'none') => {
+    let draft: { shapes: Shape[]; verdict: string } | null = null;
+    try { draft = JSON.parse(localStorage.getItem(DRAFT(r.id)) ?? 'null'); } catch { /* ignore */ }
+    const prev = activeRef.current;
+    if (prev && prev.url !== pre.url) URL.revokeObjectURL(prev.url);
+    setHist({ past: [], present: draft?.shapes ?? (Array.isArray(r.annotations) ? r.annotations : []), future: [] });
+    setVerdict(draft?.verdict ?? r.verdict ?? '');
+    setSelectedId(null); setFocusId(null);
+    setActive({ review: row, blob: pre.blob, url: pre.url, W: pre.W, H: pre.H, enterFrom: from });
+    setPickedId(null);
+  };
+
   const grab = useCallback(async (r: Review, from: Dir | 'none' = 'east') => {
     if (throwing.current || loadingRef.current) return;
+    // Off the stack at once: the next print shows on top while this one travels to the table.
+    if (r.status === 'inbox') {
+      setPickedId(r.id);
+      const pre = ready.current.get(r.id);
+      if (pre) { forget(r.id, r.image_path, false); open(r, r, pre, from); return; } // already decoded: no wait at all
+    }
     loadingRef.current = r.id; setLoadingId(r.id);
     try {
-      const blob = await downloadImage(r.image_path);
-      let W = r.width ?? 0, H = r.height ?? 0;
-      if (!W || !H) { const bmp = await createImageBitmap(blob); W = bmp.width; H = bmp.height; bmp.close(); }
-      let draft: { shapes: Shape[]; verdict: string } | null = null;
-      try { draft = JSON.parse(localStorage.getItem(DRAFT(r.id)) ?? 'null'); } catch { /* ignore */ }
+      let pre: { blob: Blob; url: string; W: number; H: number } | null = null;
+      if (r.status === 'inbox' && preload.current.has(r.id)) {
+        pre = await preload.current.get(r.id)!;           // in flight: wait for it rather than fetching twice
+        if (pre) forget(r.id, r.image_path, false);
+      }
+      if (!pre) {
+        const blob = await downloadImage(r.image_path);
+        let W = r.width ?? 0, H = r.height ?? 0;
+        if (!W || !H) { const bmp = await createImageBitmap(blob); W = bmp.width; H = bmp.height; bmp.close(); }
+        pre = { blob, url: URL.createObjectURL(blob), W, H };
+      }
       let row = r;
       if (r.status !== 'inbox') {
         row = await setReviewStatus(r.id, 'inbox'); // back on the table: agents must not read a stale verdict
         setReviews((list) => list.map((x) => (x.id === r.id ? row : x)));
       }
-      const prev = activeRef.current;
-      if (prev) URL.revokeObjectURL(prev.url);
-      setHist({ past: [], present: draft?.shapes ?? (Array.isArray(r.annotations) ? r.annotations : []), future: [] });
-      setVerdict(draft?.verdict ?? r.verdict ?? '');
-      setSelectedId(null); setFocusId(null);
-      setActive({ review: row, blob, url: URL.createObjectURL(blob), W, H, enterFrom: from });
+      open(r, row, pre, from);
     } catch (e) {
+      setPickedId(null);
       showToast(`Couldn't open "${r.title}": ${(e as Error).message}`, undefined, true);
     } finally { loadingRef.current = null; setLoadingId(null); }
-  }, []);
+  }, [forget]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const grabNext = useCallback(() => { if (inbox[0]) grab(inbox[0], 'east'); }, [inbox, grab]);
 
@@ -171,7 +250,12 @@ export function ReviewsView() {
         setFlying(true);
         await stageApi.current?.throwAway('east');
         setFlying(false);
-        URL.revokeObjectURL(a.url); setActive(null);
+        // Back on top of the stack: keep the decoded image so taking it again is instant.
+        const img = new Image(); img.src = a.url;
+        const pre: Pre = { blob: a.blob, url: a.url, W: a.W, H: a.H, img };
+        preload.current.set(r.id, Promise.resolve(pre)); ready.current.set(r.id, pre);
+        setReadyUrls((o) => ({ ...o, [r.image_path]: a.url }));
+        setActive(null);
         return;
       }
       if (dir === 'west') {
@@ -203,10 +287,18 @@ export function ReviewsView() {
       setReviews((list) => list.map((x) => (x.id === r.id ? optimistic : x)));
       setFlash((f) => ({ ...f, north: f.north + 1 }));
       try {
-        const row = await saveReviewed(r, marks, note, await flat);
+        const saved = await saveReviewed(r, marks, note, await flat);
+        // Finishing a review pays a little gold, once per review (a re-review or second tab finds it already paid).
+        const paid = await claimReviewGold(r.id).catch(() => 0);
+        const row = { ...saved, gold_paid: paid || saved.gold_paid };
         setReviews((list) => list.map((x) => (x.id === r.id ? row : x)));
         localStorage.removeItem(DRAFT(r.id));
-        showToast(hasMarks ? `Reviewed "${r.title}" · ${marks.length} mark${marks.length === 1 ? '' : 's'}` : `Approved "${r.title}"`, () => grab(row, 'north'));
+        if (paid) { updateGold(paid); setCoin((c) => ({ n: (c?.n ?? 0) + 1, amount: paid })); }
+        const what = hasMarks ? `Reviewed "${r.title}" · ${marks.length} mark${marks.length === 1 ? '' : 's'}` : `Approved "${r.title}"`;
+        showToast(`${what}${paid ? ` · +${paid} gold` : ''}`, async () => {
+          if (paid) { const back = await refundReviewGold(r.id, paid).catch(() => 0); if (back) updateGold(-back); }
+          grab({ ...row, gold_paid: 0 }, 'north');
+        });
       } catch (e) {
         setReviews((list) => list.map((x) => (x.id === r.id ? r : x)));
         showToast(`Saving failed: ${(e as Error).message}. Your marks are kept; it's back on the stack.`, undefined, true);
@@ -215,9 +307,9 @@ export function ReviewsView() {
       throwing.current = false;
       setFlying(false);
     }
-  }, [shapes, verdict, grab]);
+  }, [shapes, verdict, grab, updateGold]);
 
-  const setStatusFromFan = async (r: Review, status: 'inbox' | 'archived') => {
+  const setStatusFromFan = async (r: Review, status: Extract<ReviewStatus, 'inbox' | 'archived' | 'reviewed'>) => {
     try { const row = await setReviewStatus(r.id, status); setReviews((l) => l.map((x) => (x.id === r.id ? row : x))); }
     catch (e) { showToast((e as Error).message, undefined, true); }
   };
@@ -328,19 +420,21 @@ export function ReviewsView() {
         ? { gridTemplateColumns: 'minmax(0,1fr)', gridTemplateRows: 'auto minmax(0,1fr)' }
         : { gridTemplateColumns: '150px minmax(0,1fr) 200px', gridTemplateRows: '112px minmax(0,1fr)' }}>
         {compact ? (
-          <PileStrip north={north} west={west} inbox={inbox} urls={urls} big={rootW >= 600} busy={busy}
+          <PileStrip north={north} west={west} inbox={inbox} urls={stackUrls} big={rootW >= 600} busy={busy}
             onBrowse={(k) => setFan(k)} onGrab={grabNext} onPick={() => fileInput.current?.click()} />
         ) : (
           <>
             <div className="flex flex-col justify-center pl-5">
-              <div className="font-display text-lg leading-tight tracking-widest view-accent">REVIEW<br />DESK</div>
+              <div className="font-display text-lg leading-tight tracking-widest text-amber-100/85" data-testid="desk-title">REVIEW<br />DESK</div>
               <div className="mt-1 text-[10px] leading-snug text-amber-100/40 pointer-coarse:hidden">↑ reviewed · ← archive<br />→ take next · X tools</div>
               <div className="mt-1 hidden text-[10px] leading-snug text-amber-100/40 pointer-coarse:block">fling the border:<br />↑ reviewed · ← archive</div>
             </div>
             <div className="flex items-end justify-center pb-2">
               <Pile kind="north" items={north} urls={urls} onOpen={() => setFan('north')} flash={flash.north} />
             </div>
-            <div />
+            <div className="flex items-start justify-center pt-3">
+              <ProcessedTray items={processed} urls={urls} onOpen={() => setFan('processed')} />
+            </div>
             <div className="flex items-center justify-center">
               <Pile kind="west" items={west} urls={urls} onOpen={() => setFan('west')} flash={flash.west} />
             </div>
@@ -357,6 +451,7 @@ export function ReviewsView() {
                 tool={tool} color={color} stroke={stroke}
                 selectedId={selectedId} setSelectedId={setSelectedId}
                 onCreated={(id) => { if (!touchUI && !compact) setFocusId(id); }}
+                onMarkTap={(id) => { if (!touchUI && !compact) { setFocusId(null); setTimeout(() => setFocusId(id), 0); } }}
                 onFling={throwAway}
                 onZoom={setZoom}
                 enterFrom={active.enterFrom}
@@ -471,7 +566,7 @@ export function ReviewsView() {
         </div>
 
         {!compact && <div>
-          <Stack items={inbox} urls={urls} onGrab={(r) => grab(r, 'east')} onBrowse={() => setFan('east')} onPick={() => fileInput.current?.click()} dropActive={dropActive} busy={busy} />
+          <Stack items={inbox} urls={stackUrls} onGrab={(r) => grab(r, 'east')} onBrowse={() => setFan('east')} onPick={() => fileInput.current?.click()} dropActive={dropActive} busy={busy} />
         </div>}
       </div>
 
@@ -483,13 +578,32 @@ export function ReviewsView() {
         {fan && (
           <FanOut
             key={fan}
-            title={fan === 'north' ? 'Reviewed' : fan === 'west' ? 'Archive' : 'The stack'}
-            items={fan === 'north' ? north : fan === 'west' ? west : inbox}
+            kind={fan}
+            title={fan === 'north' ? 'Reviewed' : fan === 'west' ? 'Archive' : fan === 'processed' ? 'Processed by agents' : 'The stack'}
+            subtitle={fan === 'north' ? 'waiting for an agent to act on' : fan === 'processed' ? 'done: read what changed, reopen if it isn\'t' : undefined}
+            items={fan === 'north' ? north : fan === 'west' ? west : fan === 'processed' ? processed : inbox}
             onClose={() => setFan(null)}
-            onReopen={(r) => { setFan(null); grab(r, fan === 'east' ? 'east' : fan); }}
+            onReopen={(r) => { const from = fan; setFan(null); grab(r, from === 'east' ? 'east' : from === 'west' ? 'west' : 'north'); }}
             onToStack={fan !== 'east' ? (r) => setStatusFromFan(r, 'inbox') : undefined}
             onArchive={fan === 'east' ? (r) => setStatusFromFan(r, 'archived') : undefined}
+            onUnprocess={fan === 'processed' ? (r) => setStatusFromFan(r, 'reviewed') : undefined}
+            switchTo={fan === 'north' ? { label: `Processed · ${processed.length}`, go: () => setFan('processed') }
+              : fan === 'processed' ? { label: `Reviewed · ${north.length}`, go: () => setFan('north') } : undefined}
           />
+        )}
+      </AnimatePresence>
+
+      {/* +gold for finishing a review: a coin pops off the reviewed tray. */}
+      <AnimatePresence>
+        {coin && (
+          <motion.div key={coin.n} data-testid="gold-pop" aria-hidden
+            className="pointer-events-none absolute left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/55 px-3 py-1 font-display text-lg text-[hsl(var(--brass))] shadow-lg"
+            style={{ top: compact ? 70 : 64 }}
+            initial={{ y: 24, opacity: 0, scale: 0.6 }} animate={{ y: 0, opacity: 1, scale: 1 }} exit={{ y: -30, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+            onAnimationComplete={() => setTimeout(() => setCoin((c) => (c?.n === coin.n ? null : c)), 900)}>
+            <Coins className="h-5 w-5" />+{coin.amount}
+          </motion.div>
         )}
       </AnimatePresence>
 

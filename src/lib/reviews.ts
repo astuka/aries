@@ -4,7 +4,9 @@ import { supabase } from '@/lib/supabase';
 
 export const REVIEW_BUCKET = 'reviews';
 export const MAX_REVIEW_BYTES = 25 * 1024 * 1024;
-export type ReviewStatus = 'inbox' | 'reviewed' | 'archived';
+export type ReviewStatus = 'inbox' | 'reviewed' | 'archived' | 'processed';
+/** Gold the desk pays for finishing a review (thrown north). Archiving pays nothing. */
+export const REVIEW_GOLD = 2;
 export type ReviewMime = 'image/png' | 'image/jpeg' | 'image/webp';
 
 export type Review = {
@@ -12,9 +14,13 @@ export type Review = {
   image_path: string; mime: ReviewMime; width: number | null; height: number | null;
   status: ReviewStatus; verdict: string | null; annotations: Shape[]; annotated_path: string | null;
   created_at: string; reviewed_at: string | null; updated_at: string;
+  /** Agent processing (resolve_review): what it changed, who, when. Kept as the previous attempt after a reopen. */
+  processed_at: string | null; processed_by: string | null; resolution: string | null;
+  /** Gold already paid for finishing this review (0 = not paid). */
+  gold_paid: number;
 };
 
-const COLS = 'id,user_id,title,batch,source,image_path,mime,width,height,status,verdict,annotations,annotated_path,created_at,reviewed_at,updated_at';
+const COLS = 'id,user_id,title,batch,source,image_path,mime,width,height,status,verdict,annotations,annotated_path,created_at,reviewed_at,updated_at,processed_at,processed_by,resolution,gold_paid';
 
 // ---------- annotation model ----------
 // All coordinates are normalised 0..1 relative to the image (x by width, y by height), so an agent can map them
@@ -197,7 +203,7 @@ export async function uploadReview(file: File | Blob, opts: { title?: string; ba
     image_path: path, mime, width, height,
   }).select(COLS).single();
   if (res.error) { await supabase.storage.from(REVIEW_BUCKET).remove([path]); throw new Error(`save review: ${res.error.message}`); }
-  return { ...(res.data as Review), annotations: [] };
+  return { ...(res.data as Review), annotations: [], gold_paid: 0 };
 }
 
 export async function downloadImage(path: string): Promise<Blob> {
@@ -232,6 +238,22 @@ export async function setReviewStatus(id: string, status: ReviewStatus): Promise
   return check(await supabase.from('reviews').update({ status }).eq('id', id).select(COLS).single(), 'update review') as Review;
 }
 
+/**
+ * Pay for a finished review at most once: flips gold_paid 0 -> REVIEW_GOLD with a conditional update, so a second
+ * throw (re-review, double tap, another tab) finds nothing to flip. Returns the gold to credit (0 if already paid).
+ */
+export async function claimReviewGold(id: string): Promise<number> {
+  const res = await supabase.from('reviews').update({ gold_paid: REVIEW_GOLD }).eq('id', id).eq('gold_paid', 0).select('id');
+  return check(res, 'pay review gold')?.length ? REVIEW_GOLD : 0;
+}
+
+/** Undo of a paid review: give the gold back only if this review still holds exactly that payment. */
+export async function refundReviewGold(id: string, amount: number): Promise<number> {
+  if (!amount) return 0;
+  const res = await supabase.from('reviews').update({ gold_paid: 0 }).eq('id', id).eq('gold_paid', amount).select('id');
+  return check(res, 'refund review gold')?.length ? amount : 0;
+}
+
 export function subscribeReviews(onChange: () => void) {
   const ch = supabase.channel(`reviews-${Math.random().toString(36).slice(2)}`)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'reviews' }, () => onChange())
@@ -240,4 +262,4 @@ export function subscribeReviews(onChange: () => void) {
 }
 
 /** Approved = reviewed with no marks and no note (same rule as the old Drive folder). */
-export const isApproved = (r: Review) => r.status === 'reviewed' && !r.annotations.length && !r.verdict?.trim();
+export const isApproved = (r: Review) => (r.status === 'reviewed' || r.status === 'processed') && !r.annotations.length && !r.verdict?.trim();

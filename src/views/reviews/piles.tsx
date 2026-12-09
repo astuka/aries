@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWidth } from '@/views/library/touch';
 import { AnimatePresence, motion } from 'motion/react';
-import { Archive, ArrowLeft, ArrowRight, ArrowUp, CheckCheck, ImagePlus, Layers, RotateCcw, Search, Undo2, X } from 'lucide-react';
+import { Archive, ArrowLeft, ArrowRight, ArrowUp, CheckCheck, ClipboardCheck, ImagePlus, Layers, RotateCcw, Search, Undo2, X } from 'lucide-react';
 import { isApproved, signedUrls, type Review } from '@/lib/reviews';
 import { formatDistanceToNow } from 'date-fns';
 
@@ -11,20 +11,21 @@ export function hashTilt(id: string, range = 7) {
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return ((h % 1000) / 1000) * range;
 }
-const thumbPath = (r: Review) => (r.status === 'reviewed' && r.annotated_path) || r.image_path;
+const thumbPath = (r: Review) => ((r.status === 'reviewed' || r.status === 'processed') && r.annotated_path) || r.image_path;
 
-export function Card({ r, urls, w, className = '', style }: { r: Review; urls: Record<string, string>; w: number; className?: string; style?: React.CSSProperties }) {
+export function Card({ r, urls, w, className = '', style, eager = false }: { r: Review; urls: Record<string, string>; w: number; className?: string; style?: React.CSSProperties; eager?: boolean }) {
   const url = urls[thumbPath(r)];
   const ratio = r.width && r.height ? Math.min(1.4, Math.max(0.55, r.height / r.width)) : 0.66;
   return (
     <div className={`review-card ${className}`} style={{ width: w, ...style }}>
-      <div style={{ height: (w - 12) * ratio }}>{url ? <img src={url} alt="" draggable={false} loading="lazy" /> : <div className="review-card-blank" />}</div>
+      <div style={{ height: (w - 12) * ratio }}>{url ? <img src={url} alt="" draggable={false} loading={eager ? 'eager' : 'lazy'} decoding={eager ? 'sync' : 'async'} /> : <div className="review-card-blank" />}</div>
     </div>
   );
 }
 
 export function Stamp({ r }: { r: Review }) {
   if (r.status === 'archived') return <span className="review-stamp text-[10px] text-stone-600">ARCHIVED</span>;
+  if (r.status === 'processed') return <span className="review-stamp text-[10px] text-emerald-800">PROCESSED</span>;
   if (r.status !== 'reviewed') return <span className="review-stamp text-[10px] text-sky-800">INBOX</span>;
   if (isApproved(r)) return <span className="review-stamp text-[10px] text-emerald-700">APPROVED</span>;
   const n = r.annotations.length;
@@ -56,7 +57,7 @@ export function Stack({ items, urls, onGrab, onBrowse, onPick, dropActive, busy 
         {shown.map((r, i) => {
           const isTop = r.id === top?.id;
           const depth = shown.length - 1 - i;
-          const card = <Card r={r} urls={urls} w={140} />;
+          const card = <Card r={r} urls={urls} w={140} eager />;
           if (!isTop) {
             return (
               <div key={r.id} className="pointer-events-none absolute" style={{ transform: `translate(${depth * 2}px, ${depth * 3}px) rotate(${hashTilt(r.id) - 3.5}deg)` }}>
@@ -78,8 +79,7 @@ export function Stack({ items, urls, onGrab, onBrowse, onPick, dropActive, busy 
               whileDrag={{ scale: 1.1, rotate: -4, zIndex: 50 }}
               onDragEnd={(_, info) => { if (info.offset.x < -60) onGrab(r); }}
               onTap={() => onGrab(r)}
-              initial={{ opacity: 0, x: 40 }}
-              animate={{ opacity: 1, x: 0 }}
+              initial={false}
             >
               {card}
             </motion.button>
@@ -131,9 +131,37 @@ export function Pile({ kind, items, urls, onOpen, flash }: { kind: 'north' | 'we
   );
 }
 
+/** Top-right drawer: reviews an agent has acted on (resolve_review), with what it changed. */
+export function ProcessedTray({ items, urls, onOpen }: { items: Review[]; urls: Record<string, string>; onOpen: () => void }) {
+  const shown = items.slice(0, 3).reverse();
+  return (
+    <button data-testid="pile-processed" onClick={onOpen}
+      className="review-tray tactile flex h-[64px] w-[176px] items-center gap-2 rounded-xl px-2.5"
+      title="Processed by agents: read what they changed, reopen if it isn't done">
+      <span className="relative h-[46px] w-[52px] shrink-0">
+        {shown.map((r, i) => (
+          <span key={r.id} className="absolute left-1/2 top-1/2" style={{ transform: `translate(-50%, -50%) translate(${i * 1.5}px, ${-i * 1.5}px) rotate(${hashTilt(r.id, 14) - 7}deg)` }}>
+            <Card r={r} urls={urls} w={44} className="!p-[2px] !pb-[6px]" />
+          </span>
+        ))}
+        {!items.length && <span className="absolute inset-1 rounded border border-dashed border-amber-100/20" />}
+      </span>
+      <span className="min-w-0 text-left leading-tight">
+        <span className="font-display flex items-center gap-1 text-[12px] tracking-widest text-amber-100/80"><ClipboardCheck className="h-3.5 w-3.5" />PROCESSED</span>
+        <span className="block text-[11px] text-amber-100/50">{items.length} done by agents</span>
+      </span>
+    </button>
+  );
+}
+
 /** Fanned-out browser for a pile (or the stack): reopen, put back, open the marked-up PNG. */
-export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }: {
-  title: string; items: Review[]; onClose: () => void; onReopen: (r: Review) => void; onToStack?: (r: Review) => void; onArchive?: (r: Review) => void;
+export function FanOut({ kind, title, subtitle, items, onClose, onReopen, onToStack, onArchive, onUnprocess, switchTo }: {
+  kind?: 'north' | 'west' | 'east' | 'processed';
+  title: string; subtitle?: string; items: Review[]; onClose: () => void; onReopen: (r: Review) => void; onToStack?: (r: Review) => void; onArchive?: (r: Review) => void;
+  /** Processed drawer: "not done", back onto the Reviewed pile (the agents' to-do list). */
+  onUnprocess?: (r: Review) => void;
+  /** Header link to the sibling drawer (Reviewed <-> Processed). */
+  switchTo?: { label: string; go: () => void };
 }) {
   const [q, setQ] = useState('');
   const [urls, setUrls] = useState<Record<string, string>>({});
@@ -143,7 +171,7 @@ export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }
   const cardW = gw < 560 ? Math.floor((gw - 16) / 2) : 200;
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return s ? items.filter((r) => [r.title, r.batch, r.source, r.verdict].some((v) => v?.toLowerCase().includes(s))) : items;
+    return s ? items.filter((r) => [r.title, r.batch, r.source, r.verdict, r.resolution].some((v) => v?.toLowerCase().includes(s))) : items;
   }, [items, q]);
   useEffect(() => {
     const need = filtered.slice(0, 120).flatMap((r) => [r.image_path, r.annotated_path ?? '']).filter((p) => p && !urls[p]);
@@ -161,7 +189,13 @@ export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }
       onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-3 sm:px-6 sm:pt-5">
         <h2 className="font-display text-xl tracking-widest text-amber-100">{title}</h2>
-        <span className="text-sm text-amber-100/50">{items.length}</span>
+        <span className="text-sm text-amber-100/50">{items.length}{subtitle && <span className="hidden sm:inline"> · {subtitle}</span>}</span>
+        {switchTo && (
+          <button onClick={switchTo.go} data-testid="fan-switch"
+            className="tactile order-1 flex h-9 items-center gap-1 rounded-full bg-black/40 px-3 text-xs text-amber-100/85 pointer-coarse:h-11">
+            {kind === 'north' ? <ClipboardCheck className="h-3.5 w-3.5" /> : <CheckCheck className="h-3.5 w-3.5" />}{switchTo.label}
+          </button>
+        )}
         <button onClick={onClose} className="tactile order-2 ml-auto grid h-11 w-11 place-items-center rounded-full bg-black/40 text-amber-100 sm:order-3" aria-label="Close"><X className="h-5 w-5" /></button>
         <label className="order-3 flex w-full items-center gap-2 rounded-md bg-black/40 px-2 py-1 text-sm text-amber-100/80 sm:order-2 sm:ml-6 sm:w-auto">
           <Search className="h-4 w-4 shrink-0" />
@@ -189,8 +223,22 @@ export function FanOut({ title, items, onClose, onReopen, onToStack, onArchive }
                   {[r.batch, r.source].filter(Boolean).join(' · ') || ' '} · {formatDistanceToNow(new Date(r.reviewed_at ?? r.created_at), { addSuffix: true })}
                 </div>
                 {r.verdict && <div className="mt-1 line-clamp-2 text-xs italic text-amber-100/70">“{r.verdict}”</div>}
+                {r.status === 'processed' && r.resolution && (
+                  <div className="paper mt-2 rounded px-2 py-1.5 text-xs leading-snug text-[hsl(var(--paper-ink))]" data-testid="resolution">
+                    <div className="mb-0.5 text-[10px] uppercase tracking-wider opacity-60">
+                      {(r.processed_by ?? 'agent').replace(/^agent:/, '')}{r.processed_at ? ` · ${formatDistanceToNow(new Date(r.processed_at), { addSuffix: true })}` : ''}
+                    </div>
+                    <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words">{r.resolution}</div>
+                  </div>
+                )}
+                {r.status === 'reviewed' && r.resolution && (
+                  <div className="mt-1 line-clamp-3 text-[11px] text-amber-100/55" title={r.resolution}>Reopened. Earlier fix: {r.resolution}</div>
+                )}
                 <div className="mt-2 flex flex-wrap gap-1.5 opacity-80 group-hover:opacity-100 [@media(hover:none)]:opacity-100 [&>*]:pointer-coarse:min-h-10 [&>*]:pointer-coarse:px-3">
-                  <button onClick={() => onReopen(r)} className="tactile flex items-center gap-1 rounded bg-[hsl(var(--view-accent)/0.35)] px-2 py-0.5 text-xs text-amber-50"><RotateCcw className="h-3 w-3" /> Reopen</button>
+                  {onUnprocess
+                    ? <button onClick={() => onUnprocess(r)} data-testid="unprocess" title="Not done: back on the Reviewed pile for an agent" className="tactile flex items-center gap-1 rounded bg-[hsl(var(--view-accent)/0.35)] px-2 py-0.5 text-xs text-amber-50"><RotateCcw className="h-3 w-3" /> Not done, reopen</button>
+                    : <button onClick={() => onReopen(r)} className="tactile flex items-center gap-1 rounded bg-[hsl(var(--view-accent)/0.35)] px-2 py-0.5 text-xs text-amber-50"><RotateCcw className="h-3 w-3" /> Reopen</button>}
+                  {onUnprocess && <button onClick={() => onReopen(r)} title="Put it on the table to mark it up again" className="tactile flex items-center gap-1 rounded bg-black/40 px-2 py-0.5 text-xs text-amber-50">Re-review</button>}
                   {onToStack && <button onClick={() => onToStack(r)} className="tactile flex items-center gap-1 rounded bg-black/40 px-2 py-0.5 text-xs text-amber-50"><Undo2 className="h-3 w-3" /> To stack</button>}
                   {onArchive && <button onClick={() => onArchive(r)} className="tactile flex items-center gap-1 rounded bg-black/40 px-2 py-0.5 text-xs text-amber-50"><Archive className="h-3 w-3" /> Archive</button>}
                   {r.annotated_path && urls[r.annotated_path] && <a href={urls[r.annotated_path]} target="_blank" rel="noreferrer" className="tactile rounded bg-black/40 px-2 py-0.5 text-xs text-amber-50">Marked PNG</a>}
@@ -215,7 +263,7 @@ export function PileStrip({ north, west, inbox, urls, onBrowse, onGrab, onPick, 
     <span className="relative inline-block shrink-0" style={{ width: big ? 52 : 38, height: big ? 44 : 34 }}>
       {items.slice(0, 3).reverse().map((r, i) => (
         <span key={r.id} className="absolute left-1/2 top-1/2" style={{ transform: `translate(-50%, -50%) translate(${i * 1.5}px, ${-i * 1.5}px) rotate(${hashTilt(r.id, 14) - 7}deg)` }}>
-          <Card r={r} urls={urls} w={big ? 46 : 34} className="!p-[2px] !pb-[6px]" />
+          <Card r={r} urls={urls} w={big ? 46 : 34} className="!p-[2px] !pb-[6px]" eager />
         </span>
       ))}
       {!items.length && <span className="absolute inset-1 rounded border border-dashed border-amber-100/25" />}
