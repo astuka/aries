@@ -31,7 +31,7 @@ export async function resolveNote(ref: string, shelf: LibraryNote[]): Promise<Li
 }
 
 export const SHELF_LABEL: Record<NoteKind, string> = {
-  note: 'Notes', doc: 'Docs', reference: 'References', skill: 'Skills', log: 'Logs',
+  fiction: 'Fiction', note: 'Notes', doc: 'Docs', reference: 'References', skill: 'Skills', log: 'Logs',
 };
 
 /** Spine text: skills are titled "name: description"; the spine shows the name. */

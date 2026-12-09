@@ -2,17 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { formatDistanceToNow } from 'date-fns';
-import { Archive, ArchiveRestore, BookOpen, ChevronLeft, Pencil, Pin, PinOff, Plus, Save, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, BookOpen, ChevronLeft, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
+import { flushSync } from 'react-dom';
 import { useMedia } from '@/views/library/touch';
-import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { NoteLinksPanel } from './note-links-panel';
 import { NoteRevisionsPanel } from './note-revisions-panel';
+import { DocEditor, type DocInit } from './doc-editor';
+import { spotFromPoint, useDoubleActivate, type EditSpot } from './edit-spot';
 import {
-  NOTE_KINDS, createNote, deleteNote, getNote, listTags, parseTags, saveNote, searchLibrary, subscribeToNotes,
+  NOTE_KINDS, deleteNote, getNote, listTags, saveNote, searchLibrary, subscribeToNotes,
   type LibraryHit, type LibraryNote, type NoteKind,
 } from '@/lib/library';
 
@@ -36,7 +37,9 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
   const [tags, setTags] = useState<string[]>([]);
   const [selected, setSelected] = useState<LibraryNote | null>(null);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState({ title: '', body: '', kind: 'note' as NoteKind, tags: '' });
+  // What the page editor opens with: the spot to put the caret, or a restored revision's text.
+  const [editInit, setEditInit] = useState<{ spot: EditSpot | null; init?: DocInit; key: number }>({ spot: null, key: 0 });
+  const articleRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   // Phones: list and note stack (one at a time); the note's links and history become tabs.
   const phone = useMedia('(max-width: 767px)');
@@ -77,46 +80,45 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
     getNote(noteId).then(setSelected).catch(() => toast({ variant: 'destructive', title: 'Note not found' }));
   }, [noteId, toast]);
 
-  const startEdit = useCallback((n: LibraryNote | null) => {
-    setDraft(n ? { title: n.title, body: n.body, kind: n.kind, tags: n.tags.join(', ') } : { title: '', body: '', kind: 'note', tags: '' });
+  const startEdit = useCallback((n: LibraryNote | null, spot: EditSpot | null = null, init?: DocInit) => {
     if (!n) { setSelected(null); onOpenNote(null); }
-    setEditing(true);
+    // flushSync: the editor mounts and focuses inside the click/tap, so iOS raises the keyboard.
+    flushSync(() => { setEditInit({ spot, init, key: Date.now() }); setEditing(true); });
   }, [onOpenNote]);
+
+  // Double-click (or double-tap) the note's text to write at that spot.
+  const onDouble = useCallback((x: number, y: number) => {
+    const root = articleRef.current;
+    if (!selected || editing || !root) return;
+    const spot = spotFromPoint(x, y, root, (block, at) => {
+      let pre = 0;
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let t = w.nextNode(); t && !block.contains(t); t = w.nextNode()) pre += t.textContent?.length ?? 0;
+      const total = root.textContent?.length || 1;
+      return Math.min(1, (pre + at) / total);
+    });
+    window.getSelection()?.removeAllRanges();
+    startEdit(selected, spot);
+  }, [selected, editing, startEdit]);
+  const dbl = useDoubleActivate(onDouble);
 
   // E edits the open note (when not typing somewhere).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const a = document.activeElement as HTMLElement | null;
-      if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT')) return;
+      if (a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || a.isContentEditable)) return;
       if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey && !e.altKey && selected && !editing) { e.preventDefault(); startEdit(selected); }
-      if (e.key === 'Escape' && editing) { e.preventDefault(); setEditing(false); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selected, editing, startEdit]);
 
-  const save = async () => {
-    if (!draft.title.trim()) { toast({ variant: 'destructive', title: 'A note needs a title' }); return; }
-    const fields = { title: draft.title.trim(), body: draft.body, kind: draft.kind, tags: parseTags(draft.tags) };
-    try {
-      if (!selected) {
-        const n = await createNote(fields);
-        setSelected(n);
-        onOpenNote(n.id);
-      } else {
-        const n = await saveNote(selected, fields);
-        if (!n) {
-          toast({ variant: 'destructive', title: 'Not saved', description: 'This note changed somewhere else (an agent?). Copy your text, reopen it and merge.' });
-          return;
-        }
-        setSelected(n);
-      }
-      setEditing(false);
-      refresh();
-    } catch (e) {
-      toast({ variant: 'destructive', title: 'Save failed', description: String(e) });
-    }
-  };
+  // The page editor saves by itself (autosave); this keeps the list and the open note in step.
+  const editorSaved = useCallback((n: LibraryNote) => {
+    setSelected(n);
+    if (selectedId.current !== n.id) onOpenNote(n.id);
+    refresh();
+  }, [onOpenNote, refresh]);
 
   const toggle = async (patch: Parameters<typeof saveNote>[1]) => {
     if (!selected) return;
@@ -136,7 +138,6 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
   const showDetail = editing || !!selected;
   const back = () => { setEditing(false); setSelected(null); onOpenNote(null); };
   const iconBtn = 'pointer-coarse:h-11 pointer-coarse:w-11';
-  const field16 = 'pointer-coarse:text-base!';
 
   const chip = (on: boolean) => cn('rounded px-2 py-0.5 transition-colors pointer-coarse:px-3 pointer-coarse:py-1.5', on ? 'bg-view-accent text-[hsl(40_50%_94%)]' : 'bg-secondary text-muted-foreground hover:text-foreground');
 
@@ -202,31 +203,15 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
         )}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 md:p-8">
         {editing ? (
-          <div className="mx-auto flex max-w-3xl flex-col gap-3">
-            <Input aria-label="Title" placeholder="Title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} className={cn('border-[hsl(var(--paper-edge))] bg-transparent font-display text-lg text-[hsl(var(--paper-ink))]', field16)} />
-            <div className="flex gap-2">
-              <select aria-label="Kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as NoteKind })}
-                className={cn('rounded border border-[hsl(var(--paper-edge))] bg-transparent px-2 text-sm', field16)}>
-                {NOTE_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
-              </select>
-              <Input aria-label="Tags" placeholder="tags, comma, separated" autoCapitalize="none" value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} className={cn('border-[hsl(var(--paper-edge))] bg-transparent text-[hsl(var(--paper-ink))]', field16)} />
-            </div>
-            <Textarea aria-label="Body (markdown)" placeholder="Markdown…" value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-              onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } }}
-              className={cn('min-h-[50vh] border-[hsl(var(--paper-edge))] bg-[hsl(40_40%_93%)] font-mono text-sm text-[hsl(var(--paper-ink))]', field16, phone && 'min-h-[40dvh]')} />
-            {/* On touch the buttons sit on top (sticky), so the on-screen keyboard can't hide them. */}
-            <div className="flex gap-2 pointer-coarse:sticky pointer-coarse:top-0 pointer-coarse:z-10 pointer-coarse:order-first pointer-coarse:-mx-1 pointer-coarse:bg-[hsl(var(--paper))] pointer-coarse:px-1 pointer-coarse:py-1">
-              <Button onClick={save} className="bg-view-accent text-[hsl(40_50%_94%)] hover:opacity-90 pointer-coarse:h-11"><Save className="mr-1 h-4 w-4" />Save</Button>
-              <Button variant="ghost" onClick={() => setEditing(false)} className="text-[hsl(var(--paper-ink))] pointer-coarse:h-11"><X className="mr-1 h-4 w-4" />Cancel</Button>
-            </div>
-          </div>
+          <DocEditor key={editInit.key} note={selected} spot={editInit.spot} init={editInit.init} layout="inline"
+            onSaved={editorSaved} onClose={(n) => { if (n) setSelected(n); setEditing(false); refresh(); }} />
         ) : selected ? (
           <article className="mx-auto max-w-3xl">
             <div className="mb-1 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
               <h1 className="min-w-0 break-words font-display text-2xl text-[hsl(var(--paper-ink))]">{selected.title}</h1>
               <div className="flex shrink-0 gap-1 text-[hsl(var(--paper-ink))]">
                 {onRead && <Button size="icon" variant="ghost" className={iconBtn} aria-label="Read as a book" title="Read as a book" onClick={() => onRead(selected)}><BookOpen className="h-4 w-4" /></Button>}
-                <Button size="icon" variant="ghost" className={iconBtn} aria-label="Edit" title="Edit (E)" onClick={() => startEdit(selected)}><Pencil className="h-4 w-4" /></Button>
+                <Button size="icon" variant="ghost" className={iconBtn} aria-label="Write" title="Write (E) — or double-click the text" onClick={() => startEdit(selected)}><Pencil className="h-4 w-4" /></Button>
                 <Button size="icon" variant="ghost" className={iconBtn} aria-label={selected.pinned ? 'Unpin' : 'Pin'} onClick={() => toggle({ pinned: !selected.pinned })}>
                   {selected.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                 </Button>
@@ -246,14 +231,15 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
               {selected.archived_at && <span className="text-amber-700">archived</span>}
             </div>
             {(!phone || pane === 'note') && (
-              <div className="book-prose is-flow">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.body || '*Empty note.*'}</ReactMarkdown>
+              <div ref={articleRef} className={cn('book-prose is-flow cursor-text', selected.kind === 'fiction' && 'is-novel')}
+                onPointerDown={dbl.onPointerDown} onPointerUp={dbl.onPointerUp} onDoubleClick={dbl.onDoubleClick}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.body || '*Empty note. Double-click to write.*'}</ReactMarkdown>
               </div>
             )}
             {(!phone || pane === 'links') && <NoteLinksPanel noteId={selected.id} />}
             {(!phone || pane === 'history') && (
               <NoteRevisionsPanel key={phone ? 'tab' : 'inline'} note={selected} defaultOpen={phone}
-                onRestore={(r) => { setDraft({ title: r.title, body: r.body, kind: selected.kind, tags: r.tags.join(', ') }); setEditing(true); }} />
+                onRestore={(r) => startEdit(selected, null, { title: r.title, body: r.body, kind: selected.kind, tags: r.tags })} />
             )}
           </article>
         ) : (

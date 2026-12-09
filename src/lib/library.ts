@@ -1,8 +1,17 @@
 // Library (notes) data access. Same tables and search functions the agent API uses.
 import { supabase } from '@/lib/supabase';
 
-export const NOTE_KINDS = ['note', 'doc', 'reference', 'skill', 'log'] as const;
+export const NOTE_KINDS = ['fiction', 'note', 'doc', 'reference', 'skill', 'log'] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
+
+/** Fiction shortlist order: the `shortlist-<n>` tag (1 = highest priority); unranked books sort after. */
+export function shortlistRank(n: Pick<LibraryNote, 'tags'>): number {
+  for (const t of n.tags) { const m = /^shortlist-(\d{1,4})$/.exec(t); if (m) return Number(m[1]); }
+  return Number.POSITIVE_INFINITY;
+}
+
+/** Notes bodies are capped at 200k characters (database check + agent API). */
+export const MAX_NOTE_BODY = 200000;
 
 export type LibraryHit = {
   id: string; slug: string | null; title: string; kind: NoteKind; tags: string[]; context: string | null;
