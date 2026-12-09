@@ -6,6 +6,7 @@ import {
   CELL, SIZE_PX, STATE_STYLE, bounds, stateText, defaultShape, defaultSize, isComplete,
   type Chapter, type Line, type Pos, type QuestModel,
 } from './model';
+import { useMapGestures } from '../skills/mobile';
 
 type VP = { x: number; y: number; k: number };
 const VP_KEY = 'aries.achievements.viewports';
@@ -36,6 +37,12 @@ export type MapProps = {
   onMove: (id: string, pos: Pos) => void;
   onLineClick: (line: Line) => void;
   onCreateAt: (pos: Pos) => void;
+  /** Quest book is a bottom sheet: focus quests into the top part of the map instead of left of a side panel. */
+  sheet?: boolean;
+  /** Phone: counter-scaled labels so names stay legible when zoomed out; compact minimap. */
+  narrow?: boolean;
+  /** Touch devices: ignore the remembered (desktop) viewport and fit each chapter on first open. */
+  fitFirst?: boolean;
 };
 
 export function ChapterMap(p: MapProps) {
@@ -48,12 +55,26 @@ export function ChapterMap(p: MapProps) {
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
   const gesture = useRef<
-    | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }
-    | { kind: 'tile'; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean }
+    | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean; slop: number }
+    | { kind: 'tile'; id: string; sx: number; sy: number; ox: number; oy: number; vx: number; vy: number; moved: boolean; slop: number }
     | null
   >(null);
 
   const setView = useCallback((v: VP) => { setVp(v); rememberVP(chapter.id, v); }, [chapter.id]);
+
+  const toCellRef = useRef<(x: number, y: number) => Pos>(() => ({ x: 0, y: 0 }));
+  const mg = useMapGestures(box, {
+    getView: () => vpRef.current,
+    setView: (v) => { vpRef.current = v; setVp(v); rememberVP(chapter.id, v); },
+    clampK,
+    onPinchStart: () => { gesture.current = null; setDrag(null); setHover(null); },
+    onDoubleTap: (x, y, t) => {
+      const el = t as HTMLElement | null;
+      if (el?.closest?.('[data-quest]') || el?.closest?.('[data-map-ui]')) return true; // tap already opened it
+      if (editable) { p.onCreateAt(toCellRef.current(x, y)); return true; }
+      return false; // zoom in
+    },
+  });
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -79,19 +100,31 @@ export function ChapterMap(p: MapProps) {
   useEffect(() => {
     if (fitted.current === chapter.id || size.w < 50) return;
     fitted.current = chapter.id;
-    const saved = savedVPs[chapter.id];
+    const saved = p.fitFirst ? undefined : savedVPs[chapter.id];
     if (saved) setVp(saved); else fit();
-  }, [chapter.id, fit, size.w]);
+  }, [chapter.id, fit, size.w]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Jump to a quest (from the book, search, or ?node=).
   useEffect(() => {
     if (!p.focus) return;
     const pos = positions[p.focus.id];
     if (!pos) return;
-    const k = Math.max(vpRef.current.k, 1);
-    setView({ x: size.w / 2 - pos.x * CELL * k - 190, y: size.h / 2 - pos.y * CELL * k, k });
+    const k = Math.max(vpRef.current.k, p.narrow ? 0.9 : 1);
+    if (p.sheet) setView({ x: size.w / 2 - pos.x * CELL * k, y: size.h * 0.3 - pos.y * CELL * k, k });
+    else setView({ x: size.w / 2 - pos.x * CELL * k - 190, y: size.h / 2 - pos.y * CELL * k, k });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.focus?.n, p.focus ? Boolean(positions[p.focus.id]) : false]);
+
+  // Bottom sheet covers the lower half: lift a newly opened quest into the visible top part.
+  useEffect(() => {
+    if (!p.sheet || !p.selectedId) return;
+    const pos = positions[p.selectedId]; if (!pos) return;
+    const v = vpRef.current; const sy = pos.y * CELL * v.k + v.y; const sx = pos.x * CELL * v.k + v.x;
+    if (sy > size.h * 0.42 || sy < 30 || sx < 20 || sx > size.w - 20) {
+      setView({ ...v, x: sx < 20 || sx > size.w - 20 ? size.w / 2 - pos.x * CELL * v.k : v.x, y: v.y - (sy - size.h * 0.28) });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.selectedId, p.sheet]);
 
   // Wheel zoom around the cursor (native listener so preventDefault works).
   useEffect(() => {
@@ -102,7 +135,7 @@ export function ChapterMap(p: MapProps) {
       const r = el.getBoundingClientRect();
       const mx = e.clientX - r.left, my = e.clientY - r.top;
       const v = vpRef.current;
-      const k = clampK(v.k * Math.exp(-e.deltaY * 0.0015));
+      const k = clampK(v.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); // ctrl = trackpad pinch
       const wx = (mx - v.x) / v.k, wy = (my - v.y) / v.k;
       setView({ x: mx - wx * k, y: my - wy * k, k });
     };
@@ -121,27 +154,34 @@ export function ChapterMap(p: MapProps) {
     const v = vpRef.current;
     return { x: Math.round((clientX - r.left - v.x) / v.k / CELL), y: Math.round((clientY - r.top - v.y) / v.k / CELL) };
   };
+  toCellRef.current = toCell;
+  const slopFor = (e: React.PointerEvent) => (e.pointerType === 'mouse' ? 4 : 9);
 
   // ---- pointer handling: background pans, tiles click / drag (edit mode) ----
   const onBgDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
-    gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: vp.x, vy: vp.y, moved: false };
+    if (mg.busy()) return;
+    gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: vp.x, vy: vp.y, moved: false, slop: slopFor(e) };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const onTileDown = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     setHover(null);
+    if (mg.busy()) return;
     const pos = positions[id];
-    gesture.current = { kind: 'tile', id, sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y, moved: false };
+    gesture.current = { kind: 'tile', id, sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y, vx: vpRef.current.x, vy: vpRef.current.y, moved: false, slop: slopFor(e) };
     box.current?.setPointerCapture(e.pointerId);
   };
   const onMove = (e: React.PointerEvent) => {
     const g = gesture.current;
     if (!g) return;
+    if (mg.busy()) { gesture.current = null; setDrag(null); return; }
     const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
-    if (!g.moved && Math.hypot(dx, dy) < 4) return;
+    if (!g.moved && Math.hypot(dx, dy) < g.slop) return;
     g.moved = true;
+    // A drag that starts on a quest pans the map unless quests are movable right now (thumbs land on tiles a lot).
+    if (g.kind === 'tile' && !(editable && tool === 'move')) { gesture.current = { kind: 'pan', sx: g.sx, sy: g.sy, vx: g.vx, vy: g.vy, moved: true, slop: g.slop }; setVp({ ...vpRef.current, x: g.vx + dx, y: g.vy + dy }); return; }
     if (g.kind === 'pan') setVp({ ...vpRef.current, x: g.vx + dx, y: g.vy + dy });
     else if (editable && tool === 'move') {
       setHover(null);
@@ -164,7 +204,7 @@ export function ChapterMap(p: MapProps) {
     }
   };
   const onDouble = (e: React.MouseEvent) => {
-    if (!editable) return;
+    if (!editable || mg.lastType() !== 'mouse') return; // touch double-taps are handled by useMapGestures
     if ((e.target as HTMLElement).closest('[data-quest]')) return;
     p.onCreateAt(toCell(e.clientX, e.clientY));
   };
@@ -175,34 +215,13 @@ export function ChapterMap(p: MapProps) {
     [model.lines, positions],
   );
   const ids = Object.keys(positions);
-  const showLabels = vp.k >= 1.15;
-
-  const hoverNode = hover ? nodes[hover.id] : null;
-  const grid = CELL * vp.k;
-
-  return (
-    <div
-      ref={box}
-      className="q-panel relative h-full w-full touch-none select-none overflow-hidden rounded-xl"
-      style={{
-        cursor: gesture.current?.kind === 'pan' ? 'grabbing' : 'grab',
-        backgroundImage: [
-          'linear-gradient(hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
-          'linear-gradient(90deg, hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
-          'linear-gradient(hsl(var(--q-grid) / 0.09) 1px, transparent 1px)',
-          'linear-gradient(90deg, hsl(var(--q-grid) / 0.09) 1px, transparent 1px)',
-        ].join(','),
-        backgroundSize: `${grid}px ${grid}px, ${grid}px ${grid}px, ${grid * 4}px ${grid * 4}px, ${grid * 4}px ${grid * 4}px`,
-        backgroundPosition: `${vp.x}px ${vp.y}px`,
-      }}
-      onPointerDown={onBgDown}
-      onPointerMove={onMove}
-      onPointerUp={onUp}
-      onPointerCancel={onUp}
-      onDoubleClick={onDouble}
-      aria-label={`${chapter.title} quest map`}
-    >
-      <div className="absolute left-0 top-0" style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.k})`, transformOrigin: '0 0' }}>
+  // Quantised zoom (4 steps per doubling): the memoised tile layer re-renders only at those steps while
+  // pinching, and never while panning (only the layer's transform changes).
+  const kq = Math.pow(2, Math.round(Math.log2(vp.k) * 4) / 4);
+  const showLabels = p.narrow ? kq >= 0.8 : vp.k >= 1.15;
+  // Phones: labels live inside the zoomed layer, so counter-scale them to stay >= ~10px on screen.
+  const lblScale = p.narrow ? Math.max(1, 0.95 / kq) : 1;
+  const scene = useMemo(() => (<>
         <svg className="absolute left-0 top-0 overflow-visible" width={1} height={1}>
           {lines.map((l) => {
             const a = posOf(l.from), b = posOf(l.to);
@@ -221,7 +240,7 @@ export function ChapterMap(p: MapProps) {
                 {flowing && <path d={d} fill="none" stroke="#fff6d6" strokeWidth={1.6} strokeLinecap="round" className="q-line-flow" opacity={0.8} />}
                 {editable && (
                   <path
-                    d={d} fill="none" stroke="transparent" strokeWidth={16} style={{ cursor: 'pointer', pointerEvents: 'stroke' }}
+                    d={d} fill="none" stroke="transparent" strokeWidth={p.fitFirst ? Math.max(16, 30 / kq) : 16} style={{ cursor: 'pointer', pointerEvents: 'stroke' }}
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={() => p.onLineClick(l)}
                   >
@@ -254,6 +273,7 @@ export function ChapterMap(p: MapProps) {
               }}
               onPointerDown={(e) => onTileDown(e, id)}
               onPointerEnter={(e) => {
+                if (e.pointerType !== 'mouse') return; // no hover cards under a finger (tap opens the quest book)
                 const r = box.current!.getBoundingClientRect();
                 const t = (e.currentTarget as HTMLElement).getBoundingClientRect();
                 setHover({ id, x: t.left - r.left + t.width / 2, y: t.top - r.top });
@@ -266,8 +286,8 @@ export function ChapterMap(p: MapProps) {
               />
               {(showLabels || isHub) && (
                 <div
-                  className="pointer-events-none absolute left-1/2 top-full mt-1.5 w-max max-w-[124px] -translate-x-1/2 text-center leading-tight"
-                  style={{ fontSize: isHub ? 13 : 11, color: isHub ? '#f3dfa6' : '#d8ccb4', textShadow: '0 1px 2px #000, 0 0 6px #000' }}
+                  className="pointer-events-none absolute left-1/2 top-full mt-1.5 w-max -translate-x-1/2 text-center leading-tight"
+                  style={{ fontSize: (isHub ? 13 : 11) * lblScale, maxWidth: 124 * lblScale, color: isHub ? '#f3dfa6' : '#d8ccb4', textShadow: '0 1px 2px #000, 0 0 6px #000' }}
                 >
                   <span className={isHub ? 'font-display' : ''}>{n.label}</span>
                 </div>
@@ -275,6 +295,36 @@ export function ChapterMap(p: MapProps) {
             </div>
           );
         })}
+  </>), // eslint-disable-next-line react-hooks/exhaustive-deps
+  [lines, ids.join('|'), positions, drag, nodes, model, chapter.hubId, editable, tool, p.selectedId, p.linkFrom, p.burstId, showLabels, lblScale, kq, p.fitFirst]);
+
+  const hoverNode = hover ? nodes[hover.id] : null;
+  const grid = CELL * vp.k;
+
+  return (
+    <div
+      ref={box}
+      className="q-panel q-map relative h-full w-full touch-none select-none overflow-hidden rounded-xl"
+      style={{
+        cursor: gesture.current?.kind === 'pan' ? 'grabbing' : 'grab',
+        backgroundImage: [
+          'linear-gradient(hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
+          'linear-gradient(90deg, hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
+          'linear-gradient(hsl(var(--q-grid) / 0.09) 1px, transparent 1px)',
+          'linear-gradient(90deg, hsl(var(--q-grid) / 0.09) 1px, transparent 1px)',
+        ].join(','),
+        backgroundSize: `${grid}px ${grid}px, ${grid}px ${grid}px, ${grid * 4}px ${grid * 4}px, ${grid * 4}px ${grid * 4}px`,
+        backgroundPosition: `${vp.x}px ${vp.y}px`,
+      }}
+      onPointerDown={onBgDown}
+      onPointerMove={onMove}
+      onPointerUp={onUp}
+      onPointerCancel={onUp}
+      onDoubleClick={onDouble}
+      aria-label={`${chapter.title} quest map`}
+    >
+      <div className="absolute left-0 top-0" style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.k})`, transformOrigin: '0 0' }}>
+        {scene}
       </div>
 
       {hoverNode && hover && !drag && (
@@ -296,14 +346,14 @@ export function ChapterMap(p: MapProps) {
         </div>
       )}
 
-      <div className="absolute bottom-3 left-3 z-20 flex flex-col overflow-hidden rounded-md border border-[#4a3f2c] bg-[#16120e]/90" onPointerDown={(e) => e.stopPropagation()}>
-        <button className="p-1.5 text-[#e4d3ac] hover:bg-white/10" onClick={() => zoomBy(1.25)} title="Zoom in"><Plus className="h-4 w-4" /></button>
-        <button className="p-1.5 text-[#e4d3ac] hover:bg-white/10" onClick={() => zoomBy(0.8)} title="Zoom out"><Minus className="h-4 w-4" /></button>
-        <button className="p-1.5 text-[#e4d3ac] hover:bg-white/10" onClick={fit} title="Fit chapter (0)"><Maximize className="h-4 w-4" /></button>
+      <div data-map-ui className="absolute bottom-3 left-3 z-20 flex flex-col overflow-hidden rounded-md border border-[#4a3f2c] bg-[#16120e]/90" onPointerDown={(e) => e.stopPropagation()}>
+        <button className="q-zoom p-1.5 text-[#e4d3ac] hover:bg-white/10" onClick={() => zoomBy(1.25)} title="Zoom in" aria-label="Zoom in"><Plus className="h-4 w-4" /></button>
+        <button className="q-zoom p-1.5 text-[#e4d3ac] hover:bg-white/10" onClick={() => zoomBy(0.8)} title="Zoom out" aria-label="Zoom out"><Minus className="h-4 w-4" /></button>
+        <button className="q-zoom p-1.5 text-[#e4d3ac] hover:bg-white/10" onClick={fit} title="Fit chapter (0)" aria-label="Fit chapter"><Maximize className="h-4 w-4" /></button>
       </div>
       <FitOnKey fit={fit} />
 
-      <Minimap positions={positions} model={model} vp={vp} size={size} onCenter={(x, y) => setView({ ...vp, x: size.w / 2 - x * CELL * vp.k, y: size.h / 2 - y * CELL * vp.k })} />
+      <Minimap compact={p.narrow} positions={positions} model={model} vp={vp} size={size} onCenter={(x, y) => setView({ ...vp, x: size.w / 2 - x * CELL * vp.k, y: size.h / 2 - y * CELL * vp.k })} />
     </div>
   );
 }
@@ -321,11 +371,11 @@ function FitOnKey({ fit }: { fit: () => void }) {
   return null;
 }
 
-function Minimap({ positions, model, vp, size, onCenter }: {
+function Minimap({ positions, model, vp, size, onCenter, compact }: {
   positions: Record<string, Pos>; model: QuestModel; vp: VP; size: { w: number; h: number };
-  onCenter: (x: number, y: number) => void;
+  onCenter: (x: number, y: number) => void; compact?: boolean;
 }) {
-  const W = 168, H = 108;
+  const W = compact ? 112 : 168, H = compact ? 72 : 108;
   const b = bounds(positions);
   const pad = 4;
   const bw = b.maxX - b.minX + pad * 2, bh = b.maxY - b.minY + pad * 2;
@@ -340,7 +390,8 @@ function Minimap({ positions, model, vp, size, onCenter }: {
   return (
     <svg
       width={W} height={H}
-      className="absolute bottom-3 right-3 z-20 rounded-md border border-[#4a3f2c] bg-[#120f0c]/90"
+      data-map-ui
+      className="absolute bottom-3 right-3 z-20 touch-none rounded-md border border-[#4a3f2c] bg-[#120f0c]/90"
       onPointerDown={(e) => { e.stopPropagation(); pick(e); e.currentTarget.setPointerCapture(e.pointerId); }}
       onPointerMove={(e) => { if (e.buttons) pick(e); }}
       style={{ cursor: 'pointer' }}

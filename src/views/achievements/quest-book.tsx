@@ -7,6 +7,7 @@ import { useLinkedNotes } from '@/hooks/use-note-links';
 import { openNote } from '@/lib/app-nav';
 import { QUEST_ICONS, QuestIcon, questIconKey } from './icons';
 import { QuestTileArt } from './quest-tile';
+import { MapSheet } from '../skills/MapSheet';
 import { STATE_STYLE, defaultShape, defaultSize, isComplete, stateInk, type Chapter, type QuestModel, type Shape, type Size } from './model';
 
 const STATUS_LABEL: Record<SkillNodeStatus, string> = {
@@ -15,8 +16,10 @@ const STATUS_LABEL: Record<SkillNodeStatus, string> = {
 };
 
 export function QuestBook({
-  node, nodes, model, chapters, editMode, onClose, onJump, onUpdate, onStatus, onComplete, onReopen, onUnlink, onFlip,
+  node, nodes, model, chapters, editMode, onClose, onJump, onUpdate, onStatus, onComplete, onReopen, onUnlink, onFlip, sheet,
 }: {
+  /** Phones / iPad portrait: a draggable bottom sheet instead of the right-hand page. */
+  sheet?: boolean;
   node: SkillNode;
   nodes: Record<string, SkillNode>;
   model: QuestModel;
@@ -45,19 +48,8 @@ export function QuestBook({
   const size = defaultSize(node, pre.length);
   const chapterTitle = chapters.find((c) => c.id === model.chapterOf[node.id])?.title;
 
-  return (
-    <motion.aside
-      key={node.id}
-      initial={{ x: 40, opacity: 0, rotate: 1.5 }}
-      animate={{ x: 0, opacity: 1, rotate: 0 }}
-      exit={{ x: 40, opacity: 0 }}
-      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-      className="q-book absolute bottom-3 right-3 top-3 z-40 flex w-[380px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-lg"
-      onPointerDown={(e) => e.stopPropagation()}
-      role="dialog"
-      aria-label={`Quest: ${node.label}`}
-    >
-      <div className="flex items-start gap-3 border-b border-[hsl(var(--paper-edge))] p-4">
+  const content = (<>
+      <div data-sheet-drag={sheet ? '' : undefined} className={`flex items-start gap-3 border-b border-[hsl(var(--paper-edge))] ${sheet ? 'px-4 pb-3 pt-0' : 'p-4'}`}>
         <div className="shrink-0 pt-1"><QuestTileArt node={node} state={state} shape={shape} size="md" /></div>
         <div className="min-w-0 flex-1">
           <div className="text-[11px] uppercase tracking-widest opacity-60">
@@ -65,7 +57,7 @@ export function QuestBook({
             {chapterTitle && node.type === 'task' ? ` · ${chapterTitle}` : ''}
           </div>
           <input
-            className="font-display mt-0.5 w-full rounded px-1 text-xl leading-tight !bg-transparent !border-transparent hover:!border-[hsl(var(--paper-edge))] focus:!bg-white/50"
+            className={`font-display mt-0.5 w-full rounded px-1 leading-tight ${sheet ? 'text-lg' : 'text-xl'} !bg-transparent !border-transparent hover:!border-[hsl(var(--paper-edge))] focus:!bg-white/50`}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onBlur={() => { const t = title.trim(); if (t && t !== node.label) onUpdate({ label: t }); else setTitle(node.label); }}
@@ -77,10 +69,10 @@ export function QuestBook({
             {STATE_STYLE[state].label}
           </div>
         </div>
-        <button className="rounded p-1 opacity-60 hover:bg-black/10 hover:opacity-100" onClick={onClose} aria-label="Close quest book (Esc)"><X className="h-4 w-4" /></button>
+        <button className="q-close rounded p-1 opacity-60 hover:bg-black/10 hover:opacity-100" onClick={onClose} aria-label="Close quest book (Esc)"><X className="h-4 w-4" /></button>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-4 text-sm">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 text-sm">
         <textarea
           className="min-h-[84px] w-full resize-y rounded p-2 text-sm leading-relaxed"
           placeholder="What does finishing this look like? Notes, steps, why it matters..."
@@ -97,7 +89,7 @@ export function QuestBook({
               <button
                 key={s}
                 onClick={() => onStatus(node.status === s && !done ? null : s)}
-                className="rounded-full border px-2.5 py-0.5 text-xs transition-colors"
+                className="q-chip rounded-full border px-2.5 py-0.5 text-xs transition-colors"
                 style={{
                   borderColor: STATE_STYLE[s].frame,
                   background: !done && node.status === s ? STATE_STYLE[s].frame : 'transparent',
@@ -110,7 +102,7 @@ export function QuestBook({
             <button
               onClick={() => onStatus(null)}
               title="No status: the node takes part in resets (damage if left unchecked)"
-              className="rounded-full border border-dashed border-[hsl(var(--paper-edge))] px-2.5 py-0.5 text-xs"
+              className="q-chip rounded-full border border-dashed border-[hsl(var(--paper-edge))] px-2.5 py-0.5 text-xs"
               style={{ background: !done && !node.status ? 'hsl(var(--paper-edge))' : 'transparent' }}
             >
               Active (no status)
@@ -156,13 +148,13 @@ export function QuestBook({
         {editMode && (
           <section className="space-y-3 rounded-md border border-dashed border-[hsl(var(--paper-edge))] p-3">
             <h4 className="font-display text-sm opacity-80">Tile</h4>
-            <div className="grid grid-cols-10 gap-1">
+            <div className="grid grid-cols-8 gap-1 min-[420px]:grid-cols-10">
               {Object.entries(QUEST_ICONS).map(([key, Icon]) => (
                 <button
                   key={key}
                   title={key}
                   onClick={() => onUpdate({ questIcon: key })}
-                  className="flex aspect-square items-center justify-center rounded hover:bg-black/10"
+                  className="flex aspect-square min-h-8 items-center justify-center rounded hover:bg-black/10"
                   style={questIconKey(node) === key ? { background: '#2a2119', color: '#f5d98a' } : undefined}
                 >
                   <Icon className="h-4 w-4" />
@@ -216,13 +208,35 @@ export function QuestBook({
           <p className="mt-1.5 text-center text-[11px] opacity-60">{openPre.length} prerequisite{openPre.length > 1 ? 's' : ''} still open (you can still complete it).</p>
         )}
       </div>
+  </>);
+
+  if (sheet) {
+    return (
+      <MapSheet label={`Quest: ${node.label}`} onClose={onClose} className="q-book" handleClass="bg-black/25">
+        {content}
+      </MapSheet>
+    );
+  }
+  return (
+    <motion.aside
+      key={node.id}
+      initial={{ x: 40, opacity: 0, rotate: 1.5 }}
+      animate={{ x: 0, opacity: 1, rotate: 0 }}
+      exit={{ x: 40, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+      className="q-book absolute bottom-3 right-3 top-3 z-40 flex w-[380px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-lg"
+      onPointerDown={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label={`Quest: ${node.label}`}
+    >
+      {content}
     </motion.aside>
   );
 }
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button onClick={onClick} className="rounded border px-2 py-0.5 capitalize" style={{ borderColor: on ? '#2a2119' : 'hsl(var(--paper-edge))', background: on ? '#2a2119' : 'transparent', color: on ? '#f5d98a' : 'inherit' }}>
+    <button onClick={onClick} className="q-chip rounded border px-2 py-0.5 capitalize" style={{ borderColor: on ? '#2a2119' : 'hsl(var(--paper-edge))', background: on ? '#2a2119' : 'transparent', color: on ? '#f5d98a' : 'inherit' }}>
       {children}
     </button>
   );
@@ -238,7 +252,7 @@ function DepList({ title, ids, nodes, model, onJump, onUnlink, onFlip, empty }: 
       {ids.length ? (
         <ul className="space-y-1">
           {ids.filter((id) => nodes[id]).map((id) => (
-            <li key={id} className="group flex items-center gap-2">
+            <li key={id} className="q-dep group flex items-center gap-2">
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm" style={{ background: '#211a13', boxShadow: `0 0 0 1.5px ${STATE_STYLE[model.state[id]].frame}` }}>
                 <QuestIcon node={nodes[id]} className="h-3 w-3 text-[#efe2c6]" />
               </span>
@@ -246,12 +260,12 @@ function DepList({ title, ids, nodes, model, onJump, onUnlink, onFlip, empty }: 
                 {nodes[id].label}
               </button>
               {onFlip && (
-                <button className="opacity-0 group-hover:opacity-70 hover:!opacity-100" title="Flip direction" onClick={() => onFlip(id)}>
+                <button className="q-hover-reveal q-close opacity-0 group-hover:opacity-70 hover:!opacity-100" title="Flip direction" aria-label="Flip direction" onClick={() => onFlip(id)}>
                   <ArrowLeftRight className="h-3.5 w-3.5" />
                 </button>
               )}
               {onUnlink && (
-                <button className="opacity-0 group-hover:opacity-70 hover:!opacity-100" title="Remove this dependency" onClick={() => onUnlink(id)}>
+                <button className="q-hover-reveal q-close opacity-0 group-hover:opacity-70 hover:!opacity-100" title="Remove this dependency" aria-label="Remove this dependency" onClick={() => onUnlink(id)}>
                   <Unlink className="h-3.5 w-3.5" />
                 </button>
               )}

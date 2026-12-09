@@ -2,7 +2,7 @@
 // of the Star Map). Chapters = skill branches. Routines and habits live in the Factory view.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Map as MapIcon, List, Pencil, Move, Spline, Plus, Check, Crown, Layers } from 'lucide-react';
+import { Map as MapIcon, List, Pencil, Move, Spline, Plus, Check, Crown, Layers, HelpCircle } from 'lucide-react';
 import type { SkillNode, SkillNodeStatus } from '@/lib/types';
 import { currentParam } from '@/lib/app-nav';
 import { useToast } from '@/hooks/use-toast';
@@ -16,6 +16,7 @@ import {
   ALL_ID, STATE_STYLE, buildModel, stateText, defaultShape, isComplete, layoutChapter, progressOf,
   type Chapter, type Line, type Pos, type QuestState,
 } from './model';
+import { bottomCalc, useFormFactor } from '../skills/mobile';
 import './achievements.css';
 
 type Banner = { key: number; kind: 'quest' | 'chapter'; title: string; node: SkillNode };
@@ -41,6 +42,8 @@ export function AchievementsView() {
   const [banner, setBanner] = useState<Banner | null>(null);
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const editable = edit && chapter.id !== ALL_ID;
+  const ff = useFormFactor();
+  const [legendOpen, setLegendOpen] = useState(false);
 
   const positions = useMemo(() => layoutChapter(chapter, nodes, chapter.id !== ALL_ID, model.prereqs), [chapter, nodes, model.prereqs]);
 
@@ -202,10 +205,30 @@ export function AchievementsView() {
 
   const sel = selected ? nodes[selected] : null;
   const total = progressOf(model.chapters[0], nodes);
+  const visibleChapters = model.chapters.filter((c) => c.id === ALL_ID || edit || c.id === chapter.id || progressOf(c, nodes).total > 0);
+  const tap = ff.coarse ? 'Tap' : 'Click';
+
+  const book = sel && (
+    <QuestBook
+      key={sel.id}
+      node={sel} nodes={nodes} model={model} chapters={model.chapters} editMode={edit} sheet={ff.sheet}
+      onClose={() => setSelected(null)}
+      onJump={jump}
+      onUpdate={(patch) => api.updateNode(sel.id, patch)}
+      onStatus={(s) => doStatus(sel, s)}
+      onComplete={() => doComplete(sel)}
+      onReopen={() => setStatus(sel, 'in_progress')}
+      onUnlink={(other) => onUnlink(sel.id, other)}
+      onFlip={onFlip}
+    />
+  );
 
   return (
-    <div data-view="achievements" className="workshop-surface flex h-full w-full overflow-hidden">
-      {/* chapter column */}
+    <div data-view="achievements" className={`workshop-surface relative flex h-full w-full overflow-hidden ${ff.narrow ? 'flex-col' : ''}`}>
+      {ff.narrow ? (
+        <ChapterStrip chapters={visibleChapters} activeId={chapter.id} nodes={nodes} onPick={(id) => { setChapterId(id); setSelected(null); }} />
+      ) : (
+      /* chapter column */
       <nav className="flex w-[232px] shrink-0 flex-col border-r border-[#3a3124] bg-[#14110d]/80" aria-label="Chapters">
         <div className="px-4 pb-3 pt-4">
           <div className="font-display text-xl view-accent">Quest Book</div>
@@ -213,7 +236,7 @@ export function AchievementsView() {
           <ProgressBar done={total.done} total={total.total} />
         </div>
         <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-3">
-          {model.chapters.filter((c) => c.id === ALL_ID || edit || c.id === chapter.id || progressOf(c, nodes).total > 0).map((c, i) => {
+          {visibleChapters.map((c, i) => {
             const pr = progressOf(c, nodes);
             const on = c.id === chapter.id;
             const hub = c.hubId ? nodes[c.hubId] : null;
@@ -223,7 +246,7 @@ export function AchievementsView() {
                 key={c.id}
                 layout
                 onClick={() => { setChapterId(c.id); setSelected(null); }}
-                className={`relative flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-[hsl(var(--view-accent))] ${on ? 'q-chapter-on' : 'hover:bg-white/[0.03]'}`}
+                className={`q-row relative flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-[hsl(var(--view-accent))] ${on ? 'q-chapter-on' : 'hover:bg-white/[0.03]'}`}
                 whileHover={{ x: 2 }}
                 whileTap={{ scale: 0.98 }}
                 title={i < 10 ? `${c.title} ([ / ] to switch)` : c.title}
@@ -251,39 +274,46 @@ export function AchievementsView() {
           <Legend />
         </div>
       </nav>
+      )}
 
       {/* chapter panel */}
-      <main className="relative flex min-w-0 flex-1 flex-col p-3">
-        <header className="mb-2 flex flex-wrap items-center gap-3 px-1">
-          <div className="min-w-0">
-            <h1 className="font-display truncate text-2xl leading-tight text-[#f3e3ba]">{chapter.title}</h1>
-            <div className="text-xs text-muted-foreground">
+      <main className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${ff.narrow ? 'px-2 pt-1' : 'px-3 pt-3'}`} style={{ paddingBottom: bottomCalc(ff.narrow ? 8 : 12) }}>
+        <header className={`mb-2 flex flex-wrap items-center px-1 ${ff.narrow ? 'gap-2' : 'gap-3'}`}>
+          <div className={`min-w-0 flex-1 ${ff.narrow ? 'basis-full' : ''}`}>
+            <h1 className={`font-display truncate leading-tight text-[#f3e3ba] ${ff.narrow ? 'text-xl' : 'text-2xl'}`}>{chapter.title}</h1>
+            <div className="truncate text-xs text-muted-foreground">
               {(() => { const pr = progressOf(chapter, nodes); return `${pr.done} of ${pr.total} quests complete`; })()}
-              {chapter.id === ALL_ID && ' · the whole Star Map, as laid out there'}
+              {chapter.id === ALL_ID && (ff.narrow ? ` · ${total.done}/${total.total} overall` : ' · the whole Star Map, as laid out there')}
             </div>
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className={`ml-auto flex items-center justify-end gap-2 ${ff.narrow ? 'flex-nowrap' : 'flex-wrap'}`}>
             {edit && mode === 'map' && chapter.id !== ALL_ID && (
               <div className="flex items-center gap-1 rounded-md border border-[#4a3f2c] bg-[#16120e] p-0.5">
-                <ToolBtn on={tool === 'move'} onClick={() => setTool('move')} title="Move quests (drag, snaps to grid)"><Move className="h-4 w-4" /> Move</ToolBtn>
-                <ToolBtn on={tool === 'link'} onClick={() => { setTool('link'); setLinkFrom(null); }} title="Connect: click the prerequisite, then the quest it unlocks"><Spline className="h-4 w-4" /> Connect</ToolBtn>
-                <ToolBtn on={false} onClick={addQuestNearCentre} title="Add a quest to this chapter (or double-click the grid)"><Plus className="h-4 w-4" /> Quest</ToolBtn>
+                <ToolBtn on={tool === 'move'} onClick={() => setTool('move')} title="Move quests (drag, snaps to grid)"><Move className="h-4 w-4" /> <span className="q-btn-label">Move</span></ToolBtn>
+                <ToolBtn on={tool === 'link'} onClick={() => { setTool('link'); setLinkFrom(null); }} title="Connect: click the prerequisite, then the quest it unlocks"><Spline className="h-4 w-4" /> <span className="q-btn-label">Connect</span></ToolBtn>
+                <ToolBtn on={false} onClick={addQuestNearCentre} title="Add a quest to this chapter (or double-click the grid)"><Plus className="h-4 w-4" /> <span className="q-btn-label">Quest</span></ToolBtn>
               </div>
             )}
             <div className="flex items-center gap-1 rounded-md border border-[#4a3f2c] bg-[#16120e] p-0.5">
               <ToolBtn on={mode === 'map'} onClick={() => setMode('map')} title="Map (L)"><MapIcon className="h-4 w-4" /></ToolBtn>
               <ToolBtn on={mode === 'list'} onClick={() => setMode('list')} title="List (L)"><List className="h-4 w-4" /></ToolBtn>
             </div>
-            <ToolBtn on={edit} onClick={() => setEdit((v) => !v)} title="Edit mode (E)" bordered><Pencil className="h-4 w-4" /> {edit ? 'Editing' : 'Edit'}</ToolBtn>
+            <ToolBtn on={edit} onClick={() => setEdit((v) => !v)} title="Edit mode (E)" bordered><Pencil className="h-4 w-4" /> <span className={edit ? 'q-btn-label' : ''}>{edit ? 'Editing' : 'Edit'}</span></ToolBtn>
+            {ff.narrow && <ToolBtn on={legendOpen} onClick={() => setLegendOpen((v) => !v)} title="Legend" bordered><HelpCircle className="h-4 w-4" /></ToolBtn>}
           </div>
         </header>
+        {ff.narrow && legendOpen && (
+          <div className="mb-2 rounded-md border border-[#3a3124] bg-[#14110d]/90 px-3 py-2 text-[12px] text-muted-foreground" onClick={() => setLegendOpen(false)}>
+            <Legend />
+          </div>
+        )}
         {edit && mode === 'map' && (
-          <div className="mb-2 px-1 text-xs text-[#c9b48a]">
+          <div className={`mb-2 px-1 text-[#c9b48a] ${ff.narrow ? 'text-[12px] leading-snug' : 'text-xs'}`}>
             {chapter.id === ALL_ID
-              ? 'The All chapter mirrors the Star Map layout. Pick a chapter on the left to arrange its quests.'
+              ? `The All chapter mirrors the Star Map layout. Pick a chapter ${ff.narrow ? 'above' : 'on the left'} to arrange its quests.`
               : tool === 'link'
-                ? linkFrom ? `Now click the quest that requires “${nodes[linkFrom]?.label}”. Esc cancels.` : 'Click the prerequisite quest first, then the quest it unlocks. Click a line to remove it.'
-                : 'Drag quests to arrange them (snaps to the grid). Double-click empty grid to add a quest. Click a line to remove a dependency.'}
+                ? linkFrom ? `Now ${tap.toLowerCase()} the quest that requires “${nodes[linkFrom]?.label}”. ${ff.coarse ? 'Tap it again to cancel.' : 'Esc cancels.'}` : `${tap} the prerequisite quest first, then the quest it unlocks. ${tap} a line to remove it.`
+                : ff.coarse ? 'Drag quests with a finger (snaps to the grid). Double-tap empty grid or use + Quest to add one. Tap a line to remove it.' : 'Drag quests to arrange them (snaps to the grid). Double-click empty grid to add a quest. Click a line to remove a dependency.'}
           </div>
         )}
 
@@ -300,35 +330,59 @@ export function AchievementsView() {
               key={chapter.id}
               chapter={chapter} model={model} nodes={nodes} positions={positions}
               editable={editable} tool={tool} selectedId={selected} linkFrom={linkFrom} burstId={burst} focus={focus}
+              sheet={ff.sheet} narrow={ff.narrow} fitFirst={ff.coarse || ff.narrow}
               onOpen={(id) => setSelected(id)} onLinkClick={onLinkClick} onMove={onMove} onLineClick={onLineClick} onCreateAt={createAt}
             />
           ) : (
             <QuestList chapter={chapter} model={model} nodes={nodes} onOpen={setSelected} onComplete={doComplete} />
           )}
 
-          <AnimatePresence>
-            {sel && (
-              <QuestBook
-                key={sel.id}
-                node={sel} nodes={nodes} model={model} chapters={model.chapters} editMode={edit}
-                onClose={() => setSelected(null)}
-                onJump={jump}
-                onUpdate={(patch) => api.updateNode(sel.id, patch)}
-                onStatus={(s) => doStatus(sel, s)}
-                onComplete={() => doComplete(sel)}
-                onReopen={() => setStatus(sel, 'in_progress')}
-                onUnlink={(other) => onUnlink(sel.id, other)}
-                onFlip={onFlip}
-              />
-            )}
-          </AnimatePresence>
+          {!ff.sheet && <AnimatePresence>{book}</AnimatePresence>}
 
           <AnimatePresence>
             {banner && <QuestBanner key={banner.key} banner={banner} />}
           </AnimatePresence>
         </div>
       </main>
+      {/* phones / iPad portrait: the quest book is a bottom sheet over the whole view */}
+      {ff.sheet && <AnimatePresence>{book}</AnimatePresence>}
     </div>
+  );
+}
+
+/** Phone chapter picker: a horizontally scrolling strip of chapter chips with progress. */
+function ChapterStrip({ chapters, activeId, nodes, onPick }: { chapters: Chapter[]; activeId: string; nodes: Record<string, SkillNode>; onPick: (id: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current?.querySelector<HTMLElement>('[aria-current="true"]');
+    el?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  }, [activeId]);
+  return (
+    <nav ref={ref} aria-label="Chapters" className="q-strip flex shrink-0 gap-1.5 overflow-x-auto overscroll-x-contain border-b border-[#3a3124] bg-[#14110d]/80 px-2 pb-2"
+      style={{ paddingTop: 'max(8px, env(safe-area-inset-top, 0px))' }}>
+      {chapters.map((c) => {
+        const pr = progressOf(c, nodes);
+        const on = c.id === activeId;
+        const hub = c.hubId ? nodes[c.hubId] : null;
+        const full = pr.total > 0 && pr.done === pr.total;
+        return (
+          <button key={c.id} onClick={() => onPick(c.id)} aria-current={on}
+            className={`relative flex min-h-11 shrink-0 items-center gap-2 rounded-full py-1 pl-1.5 pr-3 text-left ${on ? 'q-chapter-on' : 'bg-white/[0.03]'}`}
+            style={{ boxShadow: `inset 0 0 0 1px ${on ? 'hsl(var(--view-accent))' : full ? '#e8b84a88' : '#3a3124'}` }}>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full" style={{ background: '#211b14' }}>
+              {hub ? <QuestIcon node={hub} className="h-4 w-4 text-[#ecdcb8]" /> : c.id === ALL_ID ? <Crown className="h-4 w-4 text-[#ecdcb8]" /> : <Layers className="h-4 w-4 text-[#ecdcb8]" />}
+            </span>
+            <span className="flex flex-col leading-tight">
+              <span className={`max-w-[150px] truncate text-sm ${on ? 'text-[#f6e6bf]' : 'text-[#d6c8ab]'}`}>{c.title}</span>
+              <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                {full && <Check className="h-3 w-3 text-[#e8b84a]" />}{pr.done}/{pr.total}
+                <span className="h-1 w-10 overflow-hidden rounded-full bg-black/40"><span className="block h-full rounded-full" style={{ width: `${pr.total ? (pr.done / pr.total) * 100 : 0}%`, background: '#d9a83c' }} /></span>
+              </span>
+            </span>
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -363,7 +417,7 @@ function QuestBanner({ banner }: { banner: Banner }) {
         <QuestTileArt node={banner.node} state="complete" shape={defaultShape(banner.node, 0)} size="sm" />
         <div>
           <div className="font-display text-xs uppercase tracking-[0.25em] text-[#f5cd62]">{chapter ? 'Chapter complete!' : 'Quest complete!'}</div>
-          <div className="font-display max-w-[360px] truncate text-lg text-[#fff1cc]">{banner.title}</div>
+          <div className="font-display max-w-[min(360px,60vw)] truncate text-lg text-[#fff1cc]">{banner.title}</div>
         </div>
       </div>
     </motion.div>
@@ -385,10 +439,10 @@ function QuestList({ chapter, model, nodes, onOpen, onComplete }: {
           const n = nodes[id], st = model.state[id];
           const pre = model.prereqs[id] ?? [];
           return (
-            <li key={id} className="flex items-center gap-3 px-2 py-1.5 hover:bg-white/[0.03]">
+            <li key={id} className="q-row flex items-center gap-3 px-2 py-1.5 hover:bg-white/[0.03]">
               <button
                 onClick={() => !isComplete(n) && onComplete(n)}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded border"
+                className="q-check flex h-5 w-5 shrink-0 items-center justify-center rounded border"
                 style={{ borderColor: STATE_STYLE[st].frame, background: st === 'complete' ? '#e8b84a' : 'transparent' }}
                 title={isComplete(n) ? 'Complete' : 'Complete quest'}
                 aria-label={`Complete ${n.label}`}
@@ -400,7 +454,7 @@ function QuestList({ chapter, model, nodes, onOpen, onComplete }: {
                 {n.label}
               </button>
               {pre.length > 0 && <span className="text-[11px] text-muted-foreground">{pre.filter((p) => nodes[p] && isComplete(nodes[p])).length}/{pre.length} req</span>}
-              <span className="w-24 shrink-0 text-right text-xs" style={{ color: stateText(st) }}>{STATE_STYLE[st].label}</span>
+              <span className="w-24 shrink-0 text-right text-xs max-[480px]:w-auto" style={{ color: stateText(st) }}>{STATE_STYLE[st].label}</span>
             </li>
           );
         })}
@@ -414,7 +468,7 @@ function ToolBtn({ on, onClick, title, children, bordered }: { on: boolean; onCl
     <button
       onClick={onClick}
       title={title}
-      className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors ${bordered ? 'border border-[#4a3f2c]' : ''}`}
+      className={`q-btn flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors ${bordered ? 'border border-[#4a3f2c]' : ''}`}
       style={{ background: on ? 'hsl(var(--view-accent))' : bordered ? '#16120e' : 'transparent', color: on ? '#1d1509' : '#e4d3ac' }}
     >
       {children}
