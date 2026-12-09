@@ -156,13 +156,13 @@ export function Constellation(p: Props) {
   const slopFor = (e: RPointerEvent) => (e.pointerType === 'mouse' ? 4 : 9);
   const onBgDown = (e: RPointerEvent) => {
     if (mg.busy()) return;
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
     gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view.tx, oy: view.ty, moved: false, slop: slopFor(e) };
   };
   const onNodeDown = (e: RPointerEvent, id: string) => {
     e.stopPropagation();
     if (mg.busy()) return;
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    try { (e.currentTarget as Element).setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
     const q = pos[id];
     gesture.current = { kind: 'node', id, sx: e.clientX, sy: e.clientY, ox: q.x, oy: q.y, moved: false, slop: slopFor(e), vx: viewRef.current.tx, vy: viewRef.current.ty };
   };

@@ -36,7 +36,7 @@ export function MapSheet({ children, onClose, className = '', style, label, init
   const onDown = (e: React.PointerEvent) => {
     const t = e.target as HTMLElement;
     if (!t.closest('[data-sheet-drag]') || t.closest('button,input,textarea,select,a,[role=radio]')) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
     const now = performance.now();
     drag.current = { y: e.clientY, h: h.get(), t: now, vy: 0, lastY: e.clientY, lastT: now, moved: false };
   };

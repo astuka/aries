@@ -162,7 +162,7 @@ export function ChapterMap(p: MapProps) {
     if (e.button !== 0 && e.button !== 1) return;
     if (mg.busy()) return;
     gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: vp.x, vy: vp.y, moved: false, slop: slopFor(e) };
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   };
   const onTileDown = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0) return;
@@ -171,7 +171,7 @@ export function ChapterMap(p: MapProps) {
     if (mg.busy()) return;
     const pos = positions[id];
     gesture.current = { kind: 'tile', id, sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y, vx: vpRef.current.x, vy: vpRef.current.y, moved: false, slop: slopFor(e) };
-    box.current?.setPointerCapture(e.pointerId);
+    try { box.current?.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   };
   const onMove = (e: React.PointerEvent) => {
     const g = gesture.current;
