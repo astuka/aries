@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { formatDistanceToNow } from 'date-fns';
-import { Archive, ArchiveRestore, BookOpen, Pencil, Pin, PinOff, Plus, Save, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, BookOpen, ChevronLeft, Pencil, Pin, PinOff, Plus, Save, Trash2, X } from 'lucide-react';
+import { useMedia } from '@/views/library/touch';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
@@ -37,6 +38,9 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: '', body: '', kind: 'note' as NoteKind, tags: '' });
   const [loading, setLoading] = useState(true);
+  // Phones: list and note stack (one at a time); the note's links and history become tabs.
+  const phone = useMedia('(max-width: 767px)');
+  const [pane, setPane] = useState<'note' | 'links' | 'history'>('note');
   const selectedId = useRef<string | null>(null);
   selectedId.current = selected?.id ?? null;
   const editingRef = useRef(false);
@@ -128,12 +132,18 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
     refresh();
   };
 
-  const chip = (on: boolean) => cn('rounded px-2 py-0.5 transition-colors', on ? 'bg-view-accent text-[hsl(40_50%_94%)]' : 'bg-secondary text-muted-foreground hover:text-foreground');
+  useEffect(() => { setPane('note'); }, [selected?.id]);
+  const showDetail = editing || !!selected;
+  const back = () => { setEditing(false); setSelected(null); onOpenNote(null); };
+  const iconBtn = 'pointer-coarse:h-11 pointer-coarse:w-11';
+  const field16 = 'pointer-coarse:text-base!';
+
+  const chip = (on: boolean) => cn('rounded px-2 py-0.5 transition-colors pointer-coarse:px-3 pointer-coarse:py-1.5', on ? 'bg-view-accent text-[hsl(40_50%_94%)]' : 'bg-secondary text-muted-foreground hover:text-foreground');
 
   return (
-    <div className="flex h-full gap-4 overflow-hidden px-4 pb-4 pt-3 md:px-6">
+    <div className="flex h-full gap-4 overflow-hidden px-3 pt-3 md:px-6" style={{ paddingBottom: 'calc(12px + var(--paper-bottom, 0px))' }}>
       {/* List */}
-      <aside className="flex w-80 shrink-0 flex-col gap-2 overflow-hidden">
+      <aside className={cn('flex-col gap-2 overflow-hidden', phone ? (showDetail ? 'hidden' : 'flex w-full') : 'flex w-80 shrink-0')}>
         <div className="flex items-center gap-2">
           <div className="flex flex-1 flex-wrap gap-1 text-xs">
             {[null, ...NOTE_KINDS].map((k) => (
@@ -141,20 +151,20 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
             ))}
             <button type="button" onClick={() => setShowArchived(!showArchived)} className={chip(showArchived)}>archived</button>
           </div>
-          <Button size="icon" variant="outline" aria-label="New note" title="New note" onClick={() => startEdit(null)}><Plus className="h-4 w-4" /></Button>
+          <Button size="icon" variant="outline" aria-label="New note" title="New note" className={iconBtn} onClick={() => startEdit(null)}><Plus className="h-4 w-4" /></Button>
         </div>
         {tags.length > 0 && (
           <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto text-xs">
             {tags.map((t) => (
               <button key={t} type="button" onClick={() => setTag(tag === t ? null : t)}
-                className={cn('rounded-full border px-2', tag === t ? 'border-view-accent view-accent' : 'border-border text-muted-foreground hover:text-foreground')}>
+                className={cn('rounded-full border px-2 pointer-coarse:px-3 pointer-coarse:py-1', tag === t ? 'border-view-accent view-accent' : 'border-border text-muted-foreground hover:text-foreground')}>
                 #{t}
               </button>
             ))}
           </div>
         )}
         <div className="text-xs text-muted-foreground">{loading ? 'Loading…' : `${hits.length}${hits.length === 100 ? '+' : ''} note${hits.length === 1 ? '' : 's'}`}</div>
-        <ul className="flex-1 space-y-1 overflow-y-auto pr-1">
+        <ul className="flex-1 space-y-1 overflow-y-auto overscroll-contain pr-1">
           {hits.map((h) => (
             <li key={h.id}>
               <button type="button" onClick={() => { setEditing(false); onOpenNote(h.id); }}
@@ -176,39 +186,54 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
       </aside>
 
       {/* Reader / editor on a sheet of paper */}
-      <section className="paper flex-1 overflow-y-auto rounded-md p-6 md:p-8">
+      <section className={cn('paper min-w-0 flex-1 flex-col overflow-hidden rounded-md', phone && !showDetail ? 'hidden' : 'flex')}>
+        {phone && showDetail && (
+          <div className="flex shrink-0 items-center gap-1 border-b border-[hsl(var(--paper-edge))] px-2 py-1.5 text-[hsl(var(--paper-ink))]">
+            <Button variant="ghost" onClick={back} className="h-11 px-2 text-[hsl(var(--paper-ink))]"><ChevronLeft className="mr-0.5 h-5 w-5" />Notes</Button>
+            {selected && !editing && (
+              <div role="tablist" aria-label="Note sections" className="ml-auto flex rounded-md border border-[hsl(var(--paper-edge))] p-0.5 text-sm">
+                {(['note', 'links', 'history'] as const).map((k) => (
+                  <button key={k} type="button" role="tab" aria-selected={pane === k} onClick={() => setPane(k)}
+                    className={cn('h-10 rounded px-3 capitalize', pane === k ? 'bg-view-accent text-[hsl(40_50%_94%)]' : 'text-[hsl(var(--paper-ink)/0.7)]')}>{k}</button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 md:p-8">
         {editing ? (
           <div className="mx-auto flex max-w-3xl flex-col gap-3">
-            <Input aria-label="Title" placeholder="Title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} className="border-[hsl(var(--paper-edge))] bg-transparent font-display text-lg text-[hsl(var(--paper-ink))]" />
+            <Input aria-label="Title" placeholder="Title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} className={cn('border-[hsl(var(--paper-edge))] bg-transparent font-display text-lg text-[hsl(var(--paper-ink))]', field16)} />
             <div className="flex gap-2">
               <select aria-label="Kind" value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as NoteKind })}
-                className="rounded border border-[hsl(var(--paper-edge))] bg-transparent px-2 text-sm">
+                className={cn('rounded border border-[hsl(var(--paper-edge))] bg-transparent px-2 text-sm', field16)}>
                 {NOTE_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
               </select>
-              <Input aria-label="Tags" placeholder="tags, comma, separated" value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} className="border-[hsl(var(--paper-edge))] bg-transparent text-[hsl(var(--paper-ink))]" />
+              <Input aria-label="Tags" placeholder="tags, comma, separated" autoCapitalize="none" value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value })} className={cn('border-[hsl(var(--paper-edge))] bg-transparent text-[hsl(var(--paper-ink))]', field16)} />
             </div>
             <Textarea aria-label="Body (markdown)" placeholder="Markdown…" value={draft.body} onChange={(e) => setDraft({ ...draft, body: e.target.value })}
               onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); } }}
-              className="min-h-[50vh] border-[hsl(var(--paper-edge))] bg-[hsl(40_40%_93%)] font-mono text-sm text-[hsl(var(--paper-ink))]" />
-            <div className="flex gap-2">
-              <Button onClick={save} className="bg-view-accent text-[hsl(40_50%_94%)] hover:opacity-90"><Save className="mr-1 h-4 w-4" />Save</Button>
-              <Button variant="ghost" onClick={() => setEditing(false)} className="text-[hsl(var(--paper-ink))]"><X className="mr-1 h-4 w-4" />Cancel</Button>
+              className={cn('min-h-[50vh] border-[hsl(var(--paper-edge))] bg-[hsl(40_40%_93%)] font-mono text-sm text-[hsl(var(--paper-ink))]', field16, phone && 'min-h-[40dvh]')} />
+            {/* On touch the buttons sit on top (sticky), so the on-screen keyboard can't hide them. */}
+            <div className="flex gap-2 pointer-coarse:sticky pointer-coarse:top-0 pointer-coarse:z-10 pointer-coarse:order-first pointer-coarse:-mx-1 pointer-coarse:bg-[hsl(var(--paper))] pointer-coarse:px-1 pointer-coarse:py-1">
+              <Button onClick={save} className="bg-view-accent text-[hsl(40_50%_94%)] hover:opacity-90 pointer-coarse:h-11"><Save className="mr-1 h-4 w-4" />Save</Button>
+              <Button variant="ghost" onClick={() => setEditing(false)} className="text-[hsl(var(--paper-ink))] pointer-coarse:h-11"><X className="mr-1 h-4 w-4" />Cancel</Button>
             </div>
           </div>
         ) : selected ? (
           <article className="mx-auto max-w-3xl">
-            <div className="mb-1 flex items-start justify-between gap-4">
-              <h1 className="font-display text-2xl text-[hsl(var(--paper-ink))]">{selected.title}</h1>
+            <div className="mb-1 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+              <h1 className="min-w-0 break-words font-display text-2xl text-[hsl(var(--paper-ink))]">{selected.title}</h1>
               <div className="flex shrink-0 gap-1 text-[hsl(var(--paper-ink))]">
-                {onRead && <Button size="icon" variant="ghost" aria-label="Read as a book" title="Read as a book" onClick={() => onRead(selected)}><BookOpen className="h-4 w-4" /></Button>}
-                <Button size="icon" variant="ghost" aria-label="Edit" title="Edit (E)" onClick={() => startEdit(selected)}><Pencil className="h-4 w-4" /></Button>
-                <Button size="icon" variant="ghost" aria-label={selected.pinned ? 'Unpin' : 'Pin'} onClick={() => toggle({ pinned: !selected.pinned })}>
+                {onRead && <Button size="icon" variant="ghost" className={iconBtn} aria-label="Read as a book" title="Read as a book" onClick={() => onRead(selected)}><BookOpen className="h-4 w-4" /></Button>}
+                <Button size="icon" variant="ghost" className={iconBtn} aria-label="Edit" title="Edit (E)" onClick={() => startEdit(selected)}><Pencil className="h-4 w-4" /></Button>
+                <Button size="icon" variant="ghost" className={iconBtn} aria-label={selected.pinned ? 'Unpin' : 'Pin'} onClick={() => toggle({ pinned: !selected.pinned })}>
                   {selected.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
                 </Button>
-                <Button size="icon" variant="ghost" aria-label={selected.archived_at ? 'Unarchive' : 'Archive'} onClick={() => toggle({ archived_at: selected.archived_at ? null : new Date().toISOString() })}>
+                <Button size="icon" variant="ghost" className={iconBtn} aria-label={selected.archived_at ? 'Unarchive' : 'Archive'} onClick={() => toggle({ archived_at: selected.archived_at ? null : new Date().toISOString() })}>
                   {selected.archived_at ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
                 </Button>
-                <Button size="icon" variant="ghost" aria-label="Delete" onClick={remove}><Trash2 className="h-4 w-4" /></Button>
+                <Button size="icon" variant="ghost" className={iconBtn} aria-label="Delete" onClick={remove}><Trash2 className="h-4 w-4" /></Button>
               </div>
             </div>
             <div className="mb-6 flex flex-wrap gap-2 text-xs text-[hsl(var(--paper-ink)/0.65)]">
@@ -220,15 +245,21 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
               {selected.visibility === 'public' && <span className="text-emerald-700">public</span>}
               {selected.archived_at && <span className="text-amber-700">archived</span>}
             </div>
-            <div className="book-prose is-flow">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.body || '*Empty note.*'}</ReactMarkdown>
-            </div>
-            <NoteLinksPanel noteId={selected.id} />
-            <NoteRevisionsPanel note={selected} onRestore={(r) => { setDraft({ title: r.title, body: r.body, kind: selected.kind, tags: r.tags.join(', ') }); setEditing(true); }} />
+            {(!phone || pane === 'note') && (
+              <div className="book-prose is-flow">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.body || '*Empty note.*'}</ReactMarkdown>
+              </div>
+            )}
+            {(!phone || pane === 'links') && <NoteLinksPanel noteId={selected.id} />}
+            {(!phone || pane === 'history') && (
+              <NoteRevisionsPanel key={phone ? 'tab' : 'inline'} note={selected} defaultOpen={phone}
+                onRestore={(r) => { setDraft({ title: r.title, body: r.body, kind: selected.kind, tags: r.tags.join(', ') }); setEditing(true); }} />
+            )}
           </article>
         ) : (
           <div className="flex h-full items-center justify-center font-display text-sm text-[hsl(var(--paper-ink)/0.55)]">Pick a note, or + to write one.</div>
         )}
+        </div>
       </section>
     </div>
   );

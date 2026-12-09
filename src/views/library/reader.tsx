@@ -10,6 +10,7 @@ import { CoverFace } from './book-art';
 import { PAD, PageSheet, usePagination, type PageModel } from './pages';
 import { BookEditor } from './book-editor';
 import { savePage, savedPage } from './data';
+import { useCoarse } from './touch';
 
 type Phase = 'in' | 'opening' | 'open' | 'closing' | 'out';
 
@@ -32,10 +33,13 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
   const reduce = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
   const bookRef = useRef<HTMLDivElement>(null);
+  const insetProbe = useRef<HTMLDivElement>(null);
+  const coarse = useCoarse();
   const [box, setBox] = useState<{ w: number; h: number; left: number; top: number } | null>(null);
   useLayoutEffect(() => {
     const el = root.current; if (!el) return;
-    const read = () => { const r = el.getBoundingClientRect(); setBox({ w: r.width, h: r.height, left: r.left, top: r.top }); };
+    // The book is laid out above the phone tab bar / home indicator (--paper-bottom).
+    const read = () => { const r = el.getBoundingClientRect(); const ib = insetProbe.current?.offsetHeight ?? 0; setBox({ w: r.width, h: r.height - ib, left: r.left, top: r.top }); };
     read();
     const ro = new ResizeObserver(read); ro.observe(el);
     return () => ro.disconnect();
@@ -43,8 +47,11 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
 
   // ---- geometry ----
   const W = box?.w ?? 1200; const H = box?.h ?? 800;
-  const single = W < 760;
-  const avW = W - (single ? 24 : 120); const avH = H - 150;
+  // Two-page spread when each page can be at least ~330px wide (iPad landscape, desktop); else one page
+  // (phones, iPad portrait), turned by swiping.
+  const avH = H - (coarse ? 136 : 150);
+  const single = Math.min((W - 120) / 2, 560, avH * 0.74) < 330;
+  const avW = W - (single ? 24 : 120);
   let pw = Math.min(single ? avW : avW / 2, 560, avH * 0.74);
   const ph = Math.round(Math.min(avH, 780, pw * 1.42));
   pw = Math.round(Math.min(pw, ph * 0.78));
@@ -167,7 +174,58 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
 
+  // ---- finger / pen swipes: the leaf follows the finger, release past halfway (or flick) to finish ----
+  const swipe = useRef<{ id: number; x: number; y: number; dir: 0 | 1 | -1; samples: [number, number][] } | null>(null);
+  const swallowClick = useRef(0); // time of the last swipe: the click that follows it is not a tap-to-turn
+  const live = useRef({ turn, finishTurn, cancelTurn, single });
+  live.current = { turn, finishTurn, cancelTurn, single };
+  const pagesDown = (e: React.PointerEvent) => {
+    if (e.pointerType === 'mouse' || editing || phase !== 'open' || flipping.current || swipe.current) return;
+    if ((e.target as HTMLElement).closest('a,button,input,textarea,select,.lib-corner')) return;
+    swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dir: 0, samples: [[performance.now(), e.clientX]] };
+  };
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      const s = swipe.current; if (!s || e.pointerId !== s.id) return;
+      const dx = e.clientX - s.x, dy = e.clientY - s.y;
+      if (!s.dir) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { swipe.current = null; return; } // scrolling a long page
+        if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+        const dir = dx < 0 ? 1 : -1;
+        swallowClick.current = performance.now();
+        if (!live.current.turn(dir, true)) { swipe.current = null; return; }
+        s.dir = dir;
+      }
+      s.samples.push([performance.now(), e.clientX]);
+      if (s.samples.length > 10) s.samples.shift();
+      const r = bookRef.current?.getBoundingClientRect();
+      const span = r ? (live.current.single ? r.width : r.width / 2) : 400;
+      const xr = Math.max(-1, Math.min(1, (s.dir > 0 ? 1 : -1) + (2 * dx) / span));
+      angle.set(-Math.acos(xr) * 180 / Math.PI);
+    };
+    const up = (e: PointerEvent) => {
+      const s = swipe.current; if (!s || e.pointerId !== s.id) return;
+      swipe.current = null;
+      if (!s.dir) return;
+      swallowClick.current = performance.now();
+      const dir = s.dir as 1 | -1;
+      if (e.type === 'pointercancel') { live.current.cancelTurn(dir); return; }
+      const now = performance.now();
+      const old = s.samples.find((q) => now - q[0] < 120) ?? s.samples[0];
+      const vx = (e.clientX - old[1]) / Math.max(1, now - old[0]); // px/ms
+      const a = angle.get();
+      const flick = dir > 0 ? vx < -0.35 : vx > 0.35;
+      const back = dir > 0 ? vx > 0.35 : vx < -0.35;
+      const done = !back && (flick || (dir > 0 ? a < -90 : a > -90));
+      if (done) animate(angle, dir > 0 ? -180 : 0, { duration: reduce ? 0 : 0.28, ease: 'easeOut' }).then(() => live.current.finishTurn(dir));
+      else live.current.cancelTurn(dir);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); };
+  }, [angle, reduce]);
+
   const pageClick = (e: React.MouseEvent, dir: 1 | -1) => {
+    if (performance.now() - swallowClick.current < 350) return;
     if (window.getSelection()?.toString()) return;
     if ((e.target as HTMLElement).closest('a,button,input,textarea,select')) return;
     turn(dir);
@@ -228,12 +286,13 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
 
   return (
     <div ref={root} className="absolute inset-0 z-40 select-none overflow-hidden" role="dialog" aria-label={`Reading ${note.title}`}>
+      <div ref={insetProbe} aria-hidden className="pointer-events-none invisible absolute left-0 top-0 w-px" style={{ height: 'var(--paper-bottom)' }} />
       {measurer}
       <motion.div className="lib-reader-bg absolute inset-0" initial={{ opacity: 0 }} animate={{ opacity: phase === 'out' ? 0 : 1 }} transition={{ duration: dur(0.4) }} onClick={close} />
 
       {/* Tools */}
       {phase === 'open' && (
-        <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} className="absolute right-4 top-4 z-10 flex gap-1.5">
+        <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} className="absolute right-3 top-3 z-10 flex gap-1.5 sm:right-4 sm:top-4">
           <ToolButton label="Edit (E)" onClick={() => setEditing(true)} active={editing}><Pencil className="h-4 w-4" /></ToolButton>
           <ToolButton label={note.pinned ? 'Unpin (stand it spine-out)' : 'Pin (show face-out)'} onClick={togglePin}>{note.pinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}</ToolButton>
           <ToolButton label="Open at the desk (list, history, links)" onClick={() => onDesk(note)}><LayoutList className="h-4 w-4" /></ToolButton>
@@ -241,7 +300,7 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
         </motion.div>
       )}
 
-      {box && <div className="pointer-events-none absolute inset-0 flex items-center justify-center" style={{ perspective: 2600 }}>
+      {box && <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center" style={{ perspective: 2600, bottom: 'var(--paper-bottom)', paddingTop: coarse ? 20 : 0 }}>
         <motion.div
           ref={bookRef}
           className="pointer-events-auto relative"
@@ -260,10 +319,10 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
           {showPages && (
             editing && phase === 'open' ? (
               <div className="absolute inset-0">
-                <BookEditor note={note} single={single} pageW={pageW} onCancel={() => setEditing(false)} onSaved={(n) => { onSaved(n); setEditing(false); }} />
+                <BookEditor note={note} single={single} pageW={pageW} sheet={single || coarse} onCancel={() => setEditing(false)} onSaved={(n) => { onSaved(n); setEditing(false); }} />
               </div>
             ) : (
-              <>
+              <div className="lib-pages absolute inset-0" onPointerDown={pagesDown}>
                 {showLeft && (
                   <div className="absolute top-0 h-full" style={{ left: 0, width: pageW }} onClick={(e) => pageClick(e, -1)}>
                     <PageSheet model={leftStatic} side="left" note={note} look={look} pageCount={contentPages} />
@@ -290,7 +349,7 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
                     </div>
                   </motion.div>
                 )}
-              </>
+              </div>
             )
           )}
 
@@ -320,9 +379,9 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
 
       {/* Page controls */}
       {phase === 'open' && !editing && (
-        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="absolute inset-x-0 bottom-5 z-10 flex items-center justify-center gap-3 text-sm text-[hsl(var(--paper)/0.85)]">
+        <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="absolute inset-x-0 z-10 flex items-center justify-center gap-3 text-sm text-[hsl(var(--paper)/0.85)]" style={{ bottom: `calc(${coarse ? 10 : 20}px + var(--paper-bottom))` }}>
           <ToolButton label="Previous page (←)" onClick={() => turn(-1)} disabled={v === 0}><ChevronLeft className="h-4 w-4" /></ToolButton>
-          <span className="min-w-[11rem] text-center font-display tracking-wide">{pageLabel}</span>
+          <span className="min-w-[9rem] text-center font-display tracking-wide sm:min-w-[11rem]">{pageLabel}</span>
           <ToolButton label="Next page (→)" onClick={() => turn(1)} disabled={v >= views - 1}><ChevronRight className="h-4 w-4" /></ToolButton>
           {v > 0 && <ToolButton label="Back to the start (Home)" onClick={() => setV(0)}><Rewind className="h-4 w-4" /></ToolButton>}
         </motion.div>
@@ -334,7 +393,7 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
 function ToolButton({ label, onClick, children, disabled, active }: { label: string; onClick: () => void; children: React.ReactNode; disabled?: boolean; active?: boolean }) {
   return (
     <button type="button" aria-label={label} title={label} disabled={disabled} onClick={(e) => { e.stopPropagation(); onClick(); }}
-      className={cn('tactile grid h-9 w-9 place-items-center rounded-full border border-[hsl(var(--brass)/0.5)] bg-[hsl(28_30%_12%/0.85)] text-[hsl(var(--brass))] disabled:opacity-30', active && 'bg-[hsl(var(--brass))] text-[hsl(30_30%_10%)]')}>
+      className={cn('tactile grid h-9 w-9 place-items-center rounded-full pointer-coarse:h-11 pointer-coarse:w-11 border border-[hsl(var(--brass)/0.5)] bg-[hsl(28_30%_12%/0.85)] text-[hsl(var(--brass))] disabled:opacity-30', active && 'bg-[hsl(var(--brass))] text-[hsl(30_30%_10%)]')}>
       {children}
     </button>
   );

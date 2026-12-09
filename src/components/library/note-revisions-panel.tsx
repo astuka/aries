@@ -10,8 +10,8 @@ import { cn } from '@/lib/utils';
 export type NoteRevision = { id: number; version: number; title: string; body: string; tags: string[]; edited_by: string | null; edited_at: string };
 
 /** Earlier versions (note_revisions, written by the notes trigger on every title/body/tags edit). */
-export function NoteRevisionsPanel({ note, onRestore }: { note: LibraryNote; onRestore: (r: NoteRevision) => void }) {
-  const [open, setOpen] = useState(false);
+export function NoteRevisionsPanel({ note, onRestore, defaultOpen = false }: { note: LibraryNote; onRestore: (r: NoteRevision) => void; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [revs, setRevs] = useState<NoteRevision[] | null>(null);
   const [shown, setShown] = useState<number | null>(null);
 
@@ -25,7 +25,7 @@ export function NoteRevisionsPanel({ note, onRestore }: { note: LibraryNote; onR
   const view = revs?.find((r) => r.id === shown);
   return (
     <div className="mt-6 border-t border-[hsl(var(--paper-edge))] pt-4 text-sm">
-      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 font-display text-xs uppercase tracking-[0.15em] text-[hsl(var(--paper-ink)/0.6)] hover:text-[hsl(var(--paper-ink))]">
+      <button type="button" onClick={() => setOpen(!open)} className="flex min-h-8 items-center gap-1.5 font-display text-xs uppercase pointer-coarse:min-h-11 tracking-[0.15em] text-[hsl(var(--paper-ink)/0.6)] hover:text-[hsl(var(--paper-ink))]">
         <History className="h-3.5 w-3.5" /> History {note.version > 1 ? `(${note.version - 1} earlier)` : ''}
       </button>
       {open && (
@@ -36,10 +36,10 @@ export function NoteRevisionsPanel({ note, onRestore }: { note: LibraryNote; onR
             {revs?.map((r) => (
               <li key={r.id}>
                 <button type="button" onClick={() => setShown(shown === r.id ? null : r.id)}
-                  className={cn('flex w-full gap-2 rounded px-2 py-1 text-left text-xs hover:bg-[hsl(var(--paper-ink)/0.06)]', shown === r.id && 'bg-[hsl(var(--paper-ink)/0.08)]')}>
+                  className={cn('flex w-full gap-2 rounded px-2 py-1 text-left text-xs pointer-coarse:py-3 hover:bg-[hsl(var(--paper-ink)/0.06)]', shown === r.id && 'bg-[hsl(var(--paper-ink)/0.08)]')}>
                   <span className="font-mono">v{r.version}</span>
-                  <span className="truncate">{r.title}</span>
-                  <span className="ml-auto shrink-0 opacity-60">{formatDistanceToNow(new Date(r.edited_at), { addSuffix: true })}{r.edited_by ? ` · ${r.edited_by}` : ''}</span>
+                  <span className="min-w-0 flex-1 truncate">{r.title}</span>
+                  <span className="ml-auto max-w-[60%] shrink-0 truncate opacity-60">{formatDistanceToNow(new Date(r.edited_at), { addSuffix: true })}{r.edited_by ? ` · ${r.edited_by}` : ''}</span>
                 </button>
               </li>
             ))}
@@ -48,7 +48,7 @@ export function NoteRevisionsPanel({ note, onRestore }: { note: LibraryNote; onR
             <div className="mt-2 rounded border border-dashed border-[hsl(var(--paper-edge))] p-3">
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-display">v{view.version}: {view.title}</span>
-                <button type="button" onClick={() => onRestore(view)} className="inline-flex items-center gap-1 text-xs text-[hsl(352_44%_34%)] hover:underline">
+                <button type="button" onClick={() => onRestore(view)} className="inline-flex items-center gap-1 text-xs text-[hsl(352_44%_34%)] hover:underline pointer-coarse:min-h-11 pointer-coarse:px-2">
                   <RotateCcw className="h-3 w-3" /> Restore into editor
                 </button>
               </div>
