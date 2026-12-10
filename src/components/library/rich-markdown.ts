@@ -120,6 +120,9 @@ const normHtml = (md: string) => (reference.parse(md) as string)
   .replace(/\s+/g, ' ').replace(/> </g, '><').replace(/<br> ?/g, '<br>')
   // Blank paragraphs ("&nbsp;" lines the editor itself writes) are spacing, not content.
   .replace(/<p>(?:&nbsp;|&#160;|\u00a0| )*<\/p>/g, '')
+  // Loose vs tight lists (items wrapped in <p> or not) is spacing too. Two lists side by side in the editor are
+  // written with a blank line between, which reads back as ONE loose list: same items, so not a change.
+  .replace(/<li><p>/g, '<li>').replace(/<\/p><\/li>/g, '</li>').replace(/<\/p>(<[uo]l)/g, '$1').replace(/<\/ul><ul>/g, '').replace(/<\/ol><ol>/g, '')
   // Whitespace at the edges of a block is not content (Google Docs exports trailing "  " on list items).
   .replace(/ <\/(li|p|h[1-6]|td|th|blockquote)>/g, '</$1>').replace(/<(li|p|h[1-6]|td|th)> /g, '<$1>').trim();
 
