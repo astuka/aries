@@ -6,7 +6,7 @@
 //   processed = an agent made the changes (or confirmed an approval needs none) and recorded a resolution with
 //               resolve_review. Leaves the Reviewed pile (the agents' to-do list); Jacob can reopen it.
 // Every query is scoped to ctx.userId; images live in the private bucket "reviews" under '<user_id>/...'.
-import { type Tool, type Ctx, ToolError, S, obj, READ, WRITE, str, oneOf, check } from './tools.ts';
+import { type Tool, type Ctx, ToolError, S, obj, READ, WRITE, DESTRUCTIVE, str, oneOf, check } from './tools.ts';
 
 const BUCKET = 'reviews';
 const STATUSES = ['inbox', 'reviewed', 'archived', 'processed'] as const;
@@ -283,7 +283,7 @@ export const REVIEW_TOOLS: Tool[] = [
     name: 'set_review_status',
     title: 'Archive, restack or undo a review',
     description: 'Move a review between inbox / reviewed / archived. Use archived for duplicates covered by one comment, inbox to put it back on Jacob\'s stack ' +
-      '(e.g. a revised r2 should be a NEW add_review instead). Never use this to mark something approved on his behalf: only Jacob reviews. Reviews are never deleted.',
+      '(e.g. a revised r2 should be a NEW add_review instead). Never use this to mark something approved on his behalf: only Jacob reviews. To remove finished cards use delete_review after archiving them.',
     inputSchema: obj({ id: S.str('Review id'), status: S.enum(['inbox', 'archived'], 'New status') }, ['id', 'status']),
     annotations: WRITE,
     async run(ctx, args) {
@@ -318,6 +318,36 @@ export const REVIEW_TOOLS: Tool[] = [
         .eq('user_id', ctx.userId).eq('id', r.id).in('status', ['reviewed', 'processed'])
         .select(COLS).single()) as Row;
       return { ...summary(row), was: r.status === 'processed' ? 'processed (resolution replaced)' : 'reviewed' };
+    },
+  },
+  {
+    name: 'delete_review',
+    title: 'Delete a finished review (after archiving it elsewhere)',
+    description: 'Permanently delete one review and its image files (original + annotated) from the desk. Only for status processed or archived, ' +
+      'and only AFTER you saved the original, the annotated PNG and the verdict/resolution somewhere else (Jacob 2026-12-09: finished cards move to ' +
+      'Google Drive .Archive, then leave Aries). Requires confirm=true. Inbox and reviewed (unprocessed) cards can never be deleted.',
+    inputSchema: obj({
+      id: S.str('Review id'),
+      confirm: S.bool('Must be true: you archived the files and verdict elsewhere first'),
+    }, ['id', 'confirm']),
+    annotations: DESTRUCTIVE,
+    async run(ctx, args) {
+      const r = await findReview(ctx, str(args, 'id', { required: true })!);
+      if (args.confirm !== true) throw new ToolError('Set confirm=true, and only after the files and verdict are archived elsewhere.');
+      if (r.status !== 'processed' && r.status !== 'archived') {
+        throw new ToolError(`This review is ${r.status}; only processed or archived reviews can be deleted.`);
+      }
+      const paths = [r.image_path, r.annotated_path].filter((p): p is string => !!p && p.startsWith(`${ctx.userId}/`));
+      const rows = check(await ctx.db.from('reviews').delete().eq('user_id', ctx.userId).eq('id', r.id)
+        .in('status', ['processed', 'archived']).select('id')) as unknown[];
+      if (!rows.length) throw new ToolError(`Review ${r.id} changed status meanwhile; not deleted.`);
+      let files_removed = 0;
+      if (paths.length) {
+        const rm = await ctx.db.storage.from(BUCKET).remove(paths);
+        if (rm.error) return { deleted: r.id, title: r.title, files_removed: 0, warning: `row deleted, files left in storage: ${rm.error.message}` };
+        files_removed = rm.data?.length ?? 0;
+      }
+      return { deleted: r.id, title: r.title, status_was: r.status, files_removed };
     },
   },
 ];
