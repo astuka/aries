@@ -37,8 +37,14 @@ export function escapeBlockStarts(md: string): string {
     .replace(/^(\s*)(~{3,})/, '$1\\$2')).join('\n');
 }
 
+// Empty paragraphs (Enter pressed on a blank line) are stored as "&nbsp;" lines. TipTap writes "&nbsp;" only for
+// the 2nd+ empty paragraph of a run (the 1st becomes a blank line, which reading back collapses), so every open +
+// save lost one, and the note failed roundTripsCleanly and opened as raw markdown. At the top level, write every
+// empty paragraph as "&nbsp;" so blank lines survive exactly. (List items / cells keep TipTap's behaviour.)
+const EMPTY_PARAGRAPH = '&nbsp;';
 const SafeParagraph = Paragraph.extend({
   renderMarkdown(node, h, ctx) {
+    if (!node.content?.length && ctx?.parentType === 'doc') return EMPTY_PARAGRAPH;
     const parent = Paragraph.config.renderMarkdown;
     const out = typeof parent === 'function' ? parent.call(this, node, h, ctx) : h.renderChildren(node.content ?? []);
     return typeof out === 'string' ? escapeBlockStarts(out) : out;
@@ -112,6 +118,8 @@ export const serializeMarkdown = (doc: JSONContent): string => libraryMarkdown()
 const reference = new Marked({ gfm: true, async: false });
 const normHtml = (md: string) => (reference.parse(md) as string)
   .replace(/\s+/g, ' ').replace(/> </g, '><').replace(/<br> ?/g, '<br>')
+  // Blank paragraphs ("&nbsp;" lines the editor itself writes) are spacing, not content.
+  .replace(/<p>(?:&nbsp;|&#160;|\u00a0| )*<\/p>/g, '')
   // Whitespace at the edges of a block is not content (Google Docs exports trailing "  " on list items).
   .replace(/ <\/(li|p|h[1-6]|td|th|blockquote)>/g, '</$1>').replace(/<(li|p|h[1-6]|td|th)> /g, '<$1>').trim();
 
