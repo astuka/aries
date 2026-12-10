@@ -7,7 +7,8 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { differenceInCalendarDays, format, startOfDay } from 'date-fns';
 import { hasDueTime, isRecurring } from '@/lib/recurrence';
-import { AlertTriangle, ChevronRight, Inbox, Search, X } from 'lucide-react';
+import { AlertTriangle, ChevronRight, Inbox, Plus, Search, X } from 'lucide-react';
+import { useTodos } from '@/hooks/use-todos';
 import type { Todo } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { EventToken } from './token';
@@ -63,6 +64,7 @@ export function SidePanel({ todos, open, sheet = false, onToggle, onClose, onOpe
 
   const list = (
     <>
+      <QuickAdd />
       <p className="px-3 text-[11px] leading-snug opacity-65">
         {sheet ? 'Undated cards from the Deck. Hold one, then drag it onto a day or an hour.' : 'Undated cards from the Deck. Drag one onto a day or an hour to give it a date.'}
       </p>
@@ -152,6 +154,36 @@ export function SidePanel({ todos, open, sheet = false, onToggle, onClose, onOpe
         {list}
       </section>
     </aside>
+  );
+}
+
+/** Write a new undated card straight into the drawer (same defaults as the Deck's blank card). */
+function QuickAdd() {
+  const { addTodo } = useTodos();
+  const [title, setTitle] = useState('');
+  const save = () => {
+    const t = title.trim();
+    if (!t) return;
+    addTodo(t, undefined, false, { recurrence: 'none', priority: 'medium', difficulty: 'easy', timesCompleted: 0 });
+    setTitle('');
+  };
+  return (
+    <form
+      className="sched-filter mx-2.5 mb-1.5 flex items-center gap-1.5 rounded-md border border-dashed border-[hsl(var(--paper-edge))] bg-[hsl(var(--paper)/0.6)] px-2 py-1"
+      onSubmit={(e) => { e.preventDefault(); save(); }}
+      data-testid="unscheduled-add"
+    >
+      <input
+        value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300}
+        onKeyDown={(e) => { if (e.key === 'Escape') { setTitle(''); e.currentTarget.blur(); } }}
+        placeholder="Add a card…" aria-label="New unscheduled card"
+        className="w-full bg-transparent text-[12.5px] outline-none placeholder:text-[hsl(var(--paper-ink)/0.45)] pointer-coarse:min-h-10 pointer-coarse:text-[16px]"
+      />
+      <button type="submit" disabled={!title.trim()} aria-label="Add card" title="Add (Enter)"
+        className="grid h-6 w-6 shrink-0 place-items-center rounded opacity-70 hover:opacity-100 disabled:opacity-30 pointer-coarse:h-11 pointer-coarse:w-11">
+        <Plus className="h-4 w-4" />
+      </button>
+    </form>
   );
 }
 

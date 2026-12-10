@@ -25,7 +25,6 @@ const SIDEBAR_WIDTH_MOBILE = "18rem"
 // Touch screens (iPad) get a slightly wider rail so every icon button is a 44px target.
 const SIDEBAR_WIDTH_ICON =
   typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches ? "3.5rem" : "3rem"
-const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 
 type SidebarContext = {
   state: "expanded" | "collapsed"
@@ -97,21 +96,7 @@ const SidebarProvider = React.forwardRef<
         : setOpen((open) => !open)
     }, [isMobile, setOpen, setOpenMobile])
 
-    // Adds a keyboard shortcut to toggle the sidebar.
-    React.useEffect(() => {
-      const handleKeyDown = (event: KeyboardEvent) => {
-        if (
-          event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
-          (event.metaKey || event.ctrlKey)
-        ) {
-          event.preventDefault()
-          toggleSidebar()
-        }
-      }
-
-      window.addEventListener("keydown", handleKeyDown)
-      return () => window.removeEventListener("keydown", handleKeyDown)
-    }, [toggleSidebar])
+    // No keyboard shortcut: Cmd/Ctrl+B is bold in the Library editor (Jacob 2026-12-10).
 
     // We add a state so that we can do data-state="expanded" or "collapsed".
     // This makes it easier to style the sidebar with Tailwind classes.
