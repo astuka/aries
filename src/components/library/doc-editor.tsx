@@ -207,6 +207,8 @@ function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
     if (!g.ok && !window.confirm('Some of this markdown (raw HTML, front matter, footnotes or images) has no place on the page and would be changed. Switch anyway?')) return;
     editorRef.current?.commands.setContent(tidyBlankLines(mdText), { contentType: 'markdown', emitUpdate: false });
     setMode('page');
+    // "Switch anyway" accepted a change to the stored text: save it, or the note keeps reopening as markdown.
+    if (!g.ok) scheduleRef.current();
     requestAnimationFrame(() => editorRef.current?.commands.focus());
   };
 
