@@ -10,7 +10,7 @@ import { bookLook } from './book-style';
 import { CoverFace } from './book-art';
 import { PAD, PageSheet, usePagination, type PageModel } from './pages';
 import { DocEditor } from '@/components/library/doc-editor';
-import { spotAtStartOf, spotFromPoint, useDoubleActivate, type EditSpot } from '@/components/library/edit-spot';
+import { findInMarkdown, spotAtStartOf, spotFromPoint, useDoubleActivate, type EditSpot } from '@/components/library/edit-spot';
 import { savePage, savedPage } from './data';
 import { useCoarse } from './touch';
 
@@ -77,6 +77,20 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
   const [v, setV] = useState(() => { const p = savedPage(note.id); return single ? p : Math.floor(p / 2); });
   useEffect(() => { if (pages && v > views - 1) setV(Math.max(0, views - 1)); }, [pages, v, views]);
   const firstPage = single ? v : v * 2;
+  // After Done: turn to the page holding the caret (once the book is re-typeset with the saved text).
+  const [returnSpot, setReturnSpot] = useState<EditSpot | null>(null);
+  useEffect(() => {
+    if (!returnSpot || editing || !pages || measurer) return;
+    setReturnSpot(null);
+    const off = findInMarkdown(book.body, returnSpot);
+    if (off == null) return;
+    let page = -1;
+    pages.forEach((pg, i) => {
+      if (pg.kind !== 'content') return;
+      if (pg.content.blocks.some((b) => (b.start ?? Infinity) <= off) || (pg.content.title && page < 0)) page = i;
+    });
+    if (page >= 0) setV(single ? page : Math.floor(page / 2));
+  }, [returnSpot, editing, pages, measurer, book.body, single]);
   useEffect(() => { if (pages) savePage(note.id, firstPage); }, [note.id, firstPage, pages]);
   const pageAt = useCallback((i: number): PageModel | undefined => {
     if (!pages || i < 0) return undefined;
@@ -432,7 +446,7 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
 
       {editing && (
         <DocEditor note={note} spot={editing.spot} layout="overlay" onSaved={onSaved}
-          onClose={(n) => { if (n) onSaved(n); setEditing(false); }} />
+          onClose={(n, caret) => { if (n) onSaved(n); setReturnSpot(caret ?? null); setEditing(false); }} />
       )}
 
       {tocOpen && phase === 'open' && !editing && (

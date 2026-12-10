@@ -86,6 +86,49 @@ export function findSpot(doc: PMNode, spot: EditSpot): number | null {
   return pos[Math.min(pos.length - 1, Math.max(0, Math.round(expected)))];
 }
 
+/** A spot from a caret offset in some text (the editor's plain text, or the markdown in markdown mode). */
+export function spotFromText(text: string, at: number): EditSpot {
+  return { before: text.slice(Math.max(0, at - CTX), at), after: text.slice(at, at + CTX), frac: text.length ? at / text.length : 0 };
+}
+
+// Markdown punctuation that never shows on the page: dropped when matching page text against the source.
+const MARKUP = new Set(['*', '_', '`', '~', '\\', '#', '>', '|']);
+function skeleton(src: string) {
+  const chars: string[] = []; const pos: number[] = [];
+  let lastSpace = true;
+  for (let i = 0; i < src.length; i++) {
+    if (src.startsWith('&nbsp;', i)) { i += 5; continue; }
+    const c = src[i];
+    if (MARKUP.has(c)) continue;
+    const ch = /\s/.test(c) ? ' ' : c;
+    if (ch === ' ' && lastSpace) continue;
+    chars.push(ch); pos.push(i); lastSpace = ch === ' ';
+  }
+  return { flat: chars.join(''), pos };
+}
+const squash = (s: string) => skeleton(s).flat;
+
+/** Character offset in markdown source for a spot (page text or markdown context), nearest to its fraction. */
+export function findInMarkdown(md: string, spot: EditSpot): number | null {
+  const { flat, pos } = skeleton(md);
+  if (!pos.length) return null;
+  const before = squash(spot.before); const after = squash(spot.after);
+  const expected = spot.frac * flat.length;
+  const tryNeedle = (b: string, a: string): number | null => {
+    const needle = b + a;
+    if (needle.trim().length < 3) return null;
+    let best: number | null = null; let bestD = Infinity;
+    for (let i = flat.indexOf(needle); i >= 0; i = flat.indexOf(needle, i + 1)) {
+      const d = Math.abs(i - expected);
+      if (d < bestD) { bestD = d; best = i + b.length; }
+    }
+    return best;
+  };
+  const hit = tryNeedle(before, after) ?? tryNeedle(before.slice(-12), after.slice(0, 12)) ?? tryNeedle('', after.slice(0, 16)) ?? tryNeedle(before.slice(-16), '');
+  if (hit != null) return hit >= pos.length ? md.length : pos[hit];
+  return pos[Math.min(pos.length - 1, Math.max(0, Math.round(expected)))];
+}
+
 /**
  * After a touch double-tap opens the editor, the browser still delivers the tap's compatibility mouse events
  * (mousedown/mouseup/click) at the same point, now on top of the editor, which would move the caret there.

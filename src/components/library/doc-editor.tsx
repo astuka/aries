@@ -18,7 +18,7 @@ import {
 } from '@/lib/library';
 import { useVisualViewport } from '@/views/library/touch';
 import { countWords, libraryExtensions, roundTripsCleanly, tidyBlankLines } from './rich-markdown';
-import { findSpot, type EditSpot } from './edit-spot';
+import { findInMarkdown, findSpot, spotFromText, type EditSpot } from './edit-spot';
 import './doc-editor.css';
 
 export type DocInit = { title?: string; body?: string; tags?: string[]; kind?: NoteKind };
@@ -33,8 +33,8 @@ type Props = {
   spot?: EditSpot | null;
   layout: 'overlay' | 'inline';
   onSaved: (n: LibraryNote) => void;
-  /** Called after any pending save finished. */
-  onClose: (latest: LibraryNote | null) => void;
+  /** Called after any pending save finished, with where the caret was (so the reader can open at that page). */
+  onClose: (latest: LibraryNote | null, caret?: EditSpot | null) => void;
 };
 
 const AUTOSAVE_IDLE = 1200;
@@ -171,6 +171,21 @@ function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
     return () => window.removeEventListener('beforeunload', onBefore);
   }, []);
 
+  // Where the caret is now, as text around it (the reader turns to that page after Done).
+  const modeRef = useRef(mode); modeRef.current = mode;
+  const caretSpot = (): EditSpot | null => {
+    try {
+      if (modeRef.current === 'markdown') {
+        const ta = mdRef.current; if (!ta) return null;
+        return spotFromText(ta.value, ta.selectionStart ?? 0);
+      }
+      const ed = editorRef.current; if (!ed) return null;
+      const { doc } = ed.state; const from = ed.state.selection.from;
+      const text = doc.textBetween(0, doc.content.size, ' ', ' ');
+      return spotFromText(text, doc.textBetween(0, from, ' ', ' ').length);
+    } catch { return null; }
+  };
+
   const close = useCallback(async () => {
     await save();
     const s = statusRef.current;
@@ -179,8 +194,8 @@ function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
     } else if (s === 'untitled' && (latest.current.currentBody().trim() || base.current)) {
       if (!window.confirm('A book needs a title to be saved. Close without saving?')) { titleRef.current?.focus(); return; }
     }
-    onClose(base.current);
-  }, [save, onClose]);
+    onClose(base.current, caretSpot());
+  }, [save, onClose]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const keepMine = async () => { if (theirs) await save(theirs); };
   const loadTheirs = () => {
@@ -215,7 +230,24 @@ function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
   // ---- put the caret where the reader double-clicked (inside the opening gesture, so iOS shows the keyboard) ----
   useLayoutEffect(() => {
     const ed = editorRef.current;
-    if (mode !== 'page' || !ed) { if (!title.trim()) titleRef.current?.focus(); else mdRef.current?.focus(); return; }
+    if (mode !== 'page' || !ed) {
+      if (!title.trim()) { titleRef.current?.focus(); return; }
+      // Markdown mode: put the caret at the double-clicked spot too, and scroll it into the middle of the view.
+      const ta = mdRef.current; if (!ta) return;
+      const at = spot ? findInMarkdown(ta.value, spot) : null;
+      ta.focus({ preventScroll: true });
+      if (at != null) {
+        ta.setSelectionRange(at, at);
+        const lines = ta.value.split('\n'); const line = ta.value.slice(0, at).split('\n').length - 1;
+        requestAnimationFrame(() => {
+          const sc = layout === 'overlay' ? scroller.current : ta.closest('[data-doc-scroll]') as HTMLElement | null;
+          const target = (line / Math.max(1, lines.length)) * ta.scrollHeight;
+          if (ta.scrollHeight > ta.clientHeight + 4) ta.scrollTop = target - ta.clientHeight * 0.38;
+          else if (sc) sc.scrollTop = ta.offsetTop + target - sc.clientHeight * 0.38;
+        });
+      }
+      return;
+    }
     if (!note && !title.trim()) { titleRef.current?.focus(); return; }
     const pos = spot ? findSpot(ed.state.doc, spot) : null;
     if (pos != null) ed.commands.setTextSelection(pos); else ed.commands.setTextSelection(1);
