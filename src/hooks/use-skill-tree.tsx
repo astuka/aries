@@ -64,7 +64,8 @@ interface SkillTreeContextType {
   /** Soft delete (like the agent's archive_node): removes the node + its edges and keeps a copy in
    *  skill_tree_archive. Resolves with what restoreArchivedNode needs for an undo. */
   archiveNode: (id: string) => Promise<ArchivedNode | null>;
-  restoreArchivedNode: (a: ArchivedNode) => void;
+  /** `patch` runs on the restored nodes before the single save (e.g. re-adding belts into it). */
+  restoreArchivedNode: (a: ArchivedNode, patch?: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>) => void;
 }
 
 export type ArchivedNode = { node: SkillNode; edges: SkillEdge[]; archiveId: string | null };
@@ -483,7 +484,7 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
     return { node, edges, archiveId };
   }, [saveToDB]);
 
-  const restoreArchivedNode = useCallback((a: ArchivedNode) => {
+  const restoreArchivedNode = useCallback((a: ArchivedNode, patch?: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>) => {
     const cur = dataRef.current;
     if (cur.nodes[a.node.id]) return;
     const edges = { ...cur.edges };
@@ -491,7 +492,8 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
       const other = e.source === a.node.id ? e.target : e.source;
       if (cur.nodes[other]) edges[e.id] = e;
     }
-    const newData = { ...cur, nodes: { ...cur.nodes, [a.node.id]: a.node }, edges };
+    const restored = { ...cur.nodes, [a.node.id]: a.node };
+    const newData = { ...cur, nodes: patch ? patch(restored) : restored, edges };
     dataRef.current = newData;
     setData(newData);
     saveToDB(newData);

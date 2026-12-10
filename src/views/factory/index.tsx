@@ -8,6 +8,8 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { Hammer, ListChecks, Maximize, ZoomIn, ZoomOut, Play } from 'lucide-react';
 import { useSkillTree } from '@/hooks/use-skill-tree';
 import { useUser } from '@/hooks/use-user';
+import { useToast } from '@/hooks/use-toast';
+import { ToastAction } from '@/components/ui/toast';
 import { isLever, isOnFactory, isPlaced } from '@/lib/node-status';
 import type { SkillNode, SkillNodeStatus } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -49,8 +51,9 @@ const newOutId = () => crypto.randomUUID().slice(0, 8);
 export function FactoryView() {
   const {
     nodes, edges, resetCount, isLoading, toggleNodeCheck, mutateNodes, pullLever, addNode,
-    leverParkedIds, potentialDamage, manualDailyReset, manualDailyResetNoDamage,
+    leverParkedIds, potentialDamage, manualDailyReset, manualDailyResetNoDamage, archiveNode, restoreArchivedNode,
   } = useSkillTree();
+  const { toast } = useToast();
   const { user, isLoading: userLoading } = useUser();
   const phone = useIsMobile();
   const coarse = useCoarsePointer();
@@ -309,6 +312,31 @@ export function FactoryView() {
     });
     setSelected(null);
   }, [mutateNodes]);
+
+  // Archive a routine outright (skill_tree_archive, same as Delete in Achievements), with Undo.
+  const archive = useCallback(async (id: string) => {
+    const label = nodes[id]?.label ?? 'routine';
+    // archiveNode strips belts INTO this machine from upstream ones; remember them so Undo can re-run them.
+    const incoming = Object.values(nodes).flatMap(n => (n.factoryOut ?? []).filter(b => b.to === id).map(b => ({ from: n.id, belt: b })));
+    setSelected(null);
+    const a = await archiveNode(id);
+    if (!a) return;
+    // one save: re-add the belts inside the restore (two whole-tree saves can land out of order)
+    const undo = () => restoreArchivedNode(a, ns => {
+      const out = { ...ns };
+      for (const { from, belt } of incoming) {
+        const src = out[from];
+        if (!src || (src.factoryOut ?? []).some(b => b.to === belt.to && (b.port ?? null) === (belt.port ?? null))) continue;
+        out[from] = { ...src, factoryOut: [...(src.factoryOut ?? []), belt] };
+      }
+      return out;
+    });
+    toast({
+      title: `Archived “${label}”`,
+      description: a.archiveId ? 'A copy is kept in the archive.' : 'Undo is available for a moment.',
+      action: <ToastAction altText="Undo archive" onClick={undo}>Undo</ToastAction>,
+    });
+  }, [nodes, archiveNode, restoreArchivedNode, toast]);
 
   const deleteLever = useCallback((id: string) => {
     mutateNodes(ns => { const out = stripBeltsTo(ns, id); delete out[id]; return out; });
@@ -645,6 +673,7 @@ export function FactoryView() {
       onRename={l => rename(selectedNode.id, l)}
       onClose={() => setSelected(null)}
       onUnplace={() => unplace(selectedNode.id)}
+      onArchive={() => { void archive(selectedNode.id); }}
       onSetStatus={s => setStatus(selectedNode.id, s)}
       onDeleteLever={() => deleteLever(selectedNode.id)}
       onSetOutputs={outs => setOutputs(selectedNode.id, outs)}

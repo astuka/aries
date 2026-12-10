@@ -273,7 +273,7 @@ function TrayPart({ children, icon, onPick, onTap, accent, compact, offFloorId }
 }
 
 // ---------------------------------------------------------------- Inspector
-export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplace, onSetStatus, onDeleteLever, onSetOutputs, onRemoveBelt, compact }: {
+export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplace, onArchive, onSetStatus, onDeleteLever, onSetOutputs, onRemoveBelt, compact }: {
   compact?: boolean;
   node: SkillNode;
   outgoing: Array<{ to: string; port: string | null }>;
@@ -281,6 +281,7 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
   onRename: (label: string) => void;
   onClose: () => void;
   onUnplace: () => void;
+  onArchive: () => void;
   onSetStatus: (status: SkillNodeStatus | null) => void;
   onDeleteLever: () => void;
   onSetOutputs: (outs: Array<{ id: string; label: string }>) => void;
@@ -349,6 +350,11 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
             onClick={onUnplace}
           ><Undo2 className="h-3.5 w-3.5" />Send back to Routines off the floor</Button>
           <div className="text-[11px] leading-snug text-stone-500">Keeps its status and streak. You can also drag the machine onto the Parts list.</div>
+          <Button
+            variant="ghost" size="sm" data-testid="factory-archive"
+            className="mt-2 w-full gap-1.5 text-red-400 hover:bg-red-500/10 hover:text-red-300 pointer-coarse:h-11"
+            onClick={onArchive}
+          ><Trash2 className="h-3.5 w-3.5" />Archive routine</Button>
         </div>
       )}
     </motion.aside>
