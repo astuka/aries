@@ -245,6 +245,19 @@ function Strokes({ stroke, setStroke, color }: { stroke: number; setStroke: (s: 
   );
 }
 
+/** Zoom out / % / zoom in on tablets, as on desktop: pinching is awkward with an iPad keyboard (a trackpad pinch
+ *  zooms the whole page). Its own pill in the mat corner: the side toolbar is already taller than a landscape iPad. */
+export function ZoomPill({ zoom, zoomIn, zoomOut }: { zoom: number; zoomIn: () => void; zoomOut: () => void }) {
+  return (
+    <div className="review-drawer pointer-events-auto flex items-center gap-1 rounded-xl p-1.5" data-testid="zoom-pill"
+      onPointerDown={(e) => e.stopPropagation()}>
+      <button className={tbtn(false)} onClick={zoomOut} aria-label="Zoom out" title="Zoom out (-)" data-testid="zoom-out"><Minus className="h-5 w-5" /></button>
+      <span className="w-11 text-center text-xs tabular-nums text-amber-50/85" data-testid="zoom-pct">{zoom}%</span>
+      <button className={tbtn(false)} onClick={zoomIn} aria-label="Zoom in" title="Zoom in (+)" data-testid="zoom-in"><Plus className="h-5 w-5" /></button>
+    </div>
+  );
+}
+
 export function TouchToolbar(p: TouchProps) {
   const [palette, setPalette] = useState(false);
   const finger = (

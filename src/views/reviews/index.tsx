@@ -11,7 +11,7 @@ import { useUser } from '@/hooks/use-user';
 import { useCoarse, useWidth } from '@/views/library/touch';
 import { PhotoStage, type Dir, type StageApi, type Tool } from './photo';
 import { FanOut, Pile, PileStrip, ProcessedTray, Stack } from './piles';
-import { CommentSheet, NotesPad, Toolbox, TouchToolbar, TOOLS } from './toolbox';
+import { CommentSheet, NotesPad, Toolbox, TouchToolbar, TOOLS, ZoomPill } from './toolbox';
 import { flattenReview } from './flatten';
 import './desk.css';
 
@@ -495,6 +495,11 @@ export function ReviewsView() {
                     fingerDraws={fingerDraws} setFingerDraws={setFingerDraws} pencil={pencil}
                     notesCount={shapes.length} onNotes={compact ? () => { setSelectedId(null); setNotesOpen((v) => !v); } : undefined}
                   />
+                </div>
+              )}
+              {toolMode === 'side' && !flying && !(compact && notesOpen) && (
+                <div className="pointer-events-none absolute bottom-2 right-2 z-20">
+                  <ZoomPill zoom={zoom} zoomIn={() => stageApi.current?.zoomBy(1.25)} zoomOut={() => stageApi.current?.zoomBy(0.8)} />
                 </div>
               )}
               {touchUI && selIndex >= 0 && !notesOpen && !flying && (
