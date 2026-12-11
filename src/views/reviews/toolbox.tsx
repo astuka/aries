@@ -82,6 +82,41 @@ export function Toolbox(p: Props) {
   );
 }
 
+/** One note on the pad (a mark's comment, or the overall note). While written it is a one-line field; Enter / Esc
+ *  commits and it turns back into the whole text, wrapped. Same code for both so they behave the same. */
+function NoteField({ writing, value, onChange, onFocus, onBlur, onFinish, inputRef, placeholder, emptyText, testId, textTestId }: {
+  writing: boolean; value: string; onChange: (v: string) => void;
+  onFocus?: () => void; onBlur: () => void; onFinish: () => void;
+  inputRef: (el: HTMLTextAreaElement | null) => void;
+  placeholder: string; emptyText: string; testId: string; textTestId: string;
+}) {
+  if (writing) {
+    return (
+      <textarea
+        ref={inputRef}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onFinish(); }
+          else if (e.key === 'Escape') { e.preventDefault(); onFinish(); }
+        }}
+        rows={1} wrap="off" enterKeyHint="done"
+        placeholder={placeholder}
+        className="block w-full resize-none overflow-hidden whitespace-pre bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50 pointer-coarse:text-[16px]"
+        data-testid={testId}
+      />
+    );
+  }
+  return value.trim()
+    ? <p className="whitespace-pre-wrap break-words text-sm leading-[28px]" data-testid={textTestId}>{value}</p>
+    : <p className="text-sm italic leading-[28px] opacity-45">{emptyText}</p>;
+}
+
+const VERDICT_ID = '__verdict';
+
 /** Notepad: the overall note plus one numbered line per mark (numbers match the badges). */
 export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedId, focusId, onComment, onCommentFocus, onCommentBlur, onDelete, collapsed, setCollapsed, sheetBottom, top = 12, opener = true }: {
   shapes: Shape[]; verdict: string; setVerdict: (v: string) => void;
@@ -98,7 +133,7 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
   // The row being written: a one-line field. Every other row shows its whole comment, wrapped. Enter commits.
   const [editingId, setEditingId] = useState<string | null>(null);
   const edit = (id: string) => {
-    setSelectedId(id);
+    if (id !== VERDICT_ID) setSelectedId(id);
     flushSync(() => setEditingId(id));           // render the field, then focus inside the same tap (iOS keyboard)
     const el = refs.current[id];
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -108,7 +143,7 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
   const finish = (id: string) => {
     refs.current[id]?.blur();
     setEditingId((e) => (e === id ? null : e));
-    setSelectedId(null);
+    if (id !== VERDICT_ID) setSelectedId(null);
   };
   const empty = !shapes.length && !verdict.trim();
   if (sheetBottom !== undefined && !(collapsed && opener)) {
@@ -147,9 +182,36 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
   function padBody() {
     return (
       <>
-        <label className="text-[11px] uppercase tracking-wider opacity-60">Overall note (optional)</label>
-        <textarea value={verdict} onChange={(e) => setVerdict(e.target.value)} rows={2} placeholder="e.g. Good, but fix the marked bits"
-          className="mb-2 mt-0.5 w-full resize-y rounded border border-[hsl(var(--paper-edge))] bg-white/50 px-2 py-1 text-sm outline-none focus:border-[hsl(var(--view-accent))] pointer-coarse:text-[16px]" data-testid="verdict" />
+        {(() => {
+          const writing = editingId === VERDICT_ID;
+          return (
+            <div onClick={() => { if (!writing) edit(VERDICT_ID); }} data-testid="verdict-row" data-state={writing ? 'editing' : 'done'}
+              className={`mb-2 cursor-text rounded px-1 py-1 ${writing ? 'bg-[hsl(var(--view-accent)/0.18)] ring-1 ring-[hsl(var(--view-accent))]' : ''}`}>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] uppercase tracking-wider opacity-60">Overall note (optional)</span>
+                {!writing && (
+                  <button onClick={(e) => { e.stopPropagation(); edit(VERDICT_ID); }} className="text-[11px] opacity-50 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Edit overall note" title="Edit overall note" data-testid="edit-verdict">
+                    <Pencil className="h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4" />
+                  </button>
+                )}
+                {writing && (
+                  <button onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); finish(VERDICT_ID); }} className="text-[11px] opacity-70 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Done" title="Done (Enter)">
+                    <Check className="h-3.5 w-3.5 pointer-coarse:h-4 pointer-coarse:w-4" />
+                  </button>
+                )}
+              </div>
+              <NoteField
+                writing={writing} value={verdict} onChange={setVerdict}
+                onBlur={() => setEditingId((e) => (e === VERDICT_ID ? null : e))}
+                onFinish={() => finish(VERDICT_ID)}
+                inputRef={(el) => { refs.current[VERDICT_ID] = el; }}
+                placeholder="e.g. Good, but fix the marked bits · Enter to finish"
+                emptyText="No overall note · tap to add"
+                testId="verdict" textTestId="verdict-text"
+              />
+            </div>
+          );
+        })()}
         {shapes.map((s, i) => {
           const writing = editingId === s.id;
           const active = writing || selectedId === s.id;
@@ -176,28 +238,16 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
                     <button onClick={(e) => { e.stopPropagation(); onDelete(s.id); }} className="ml-1 opacity-50 hover:opacity-100 pointer-coarse:-my-2 pointer-coarse:p-3" aria-label="Delete mark"><Trash2 className="h-3 w-3 pointer-coarse:h-4 pointer-coarse:w-4" /></button>
                   </span>
                 </div>
-                {writing ? (
-                  <textarea
-                    ref={(el) => { refs.current[s.id] = el; }}
-                    value={comment}
-                    onChange={(e) => onComment(s.id, e.target.value)}
-                    onFocus={onCommentFocus}
-                    onBlur={() => { onCommentBlur(); setEditingId((e) => (e === s.id ? null : e)); }}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(s.id); }
-                      else if (e.key === 'Escape') { e.preventDefault(); finish(s.id); }
-                    }}
-                    rows={1} wrap="off" enterKeyHint="done"
-                    placeholder={s.type === 'text' ? 'Extra comment (optional)' : 'What about it? Enter to finish'}
-                    className="block w-full resize-none overflow-hidden whitespace-pre bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50 pointer-coarse:text-[16px]"
-                    data-testid={`comment-${i + 1}`}
-                  />
-                ) : comment.trim() ? (
-                  <p className="whitespace-pre-wrap break-words text-sm leading-[28px]" data-testid={`comment-text-${i + 1}`}>{comment}</p>
-                ) : (
-                  <p className="text-sm italic leading-[28px] opacity-45">{s.type === 'text' ? 'No extra comment' : 'No comment · tap to add'}</p>
-                )}
+                <NoteField
+                  writing={writing} value={comment} onChange={(v) => onComment(s.id, v)}
+                  onFocus={onCommentFocus}
+                  onBlur={() => { onCommentBlur(); setEditingId((e) => (e === s.id ? null : e)); }}
+                  onFinish={() => finish(s.id)}
+                  inputRef={(el) => { refs.current[s.id] = el; }}
+                  placeholder={s.type === 'text' ? 'Extra comment (optional)' : 'What about it? Enter to finish'}
+                  emptyText={s.type === 'text' ? 'No extra comment' : 'No comment · tap to add'}
+                  testId={`comment-${i + 1}`} textTestId={`comment-text-${i + 1}`}
+                />
               </div>
             </div>
           );
