@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { formatDistanceToNow } from 'date-fns';
@@ -12,6 +12,7 @@ import { NoteLinksPanel } from './note-links-panel';
 import { NoteRevisionsPanel } from './note-revisions-panel';
 import { DocEditor, type DocInit } from './doc-editor';
 import { spotFromPoint, useDoubleActivate, type EditSpot } from './edit-spot';
+import { anchorInRendered, applyInRendered, lineTopAt, type ViewAnchor } from './view-anchor';
 import {
   NOTE_KINDS, deleteNote, getNote, listTags, saveNote, searchLibrary, subscribeToNotes,
   type LibraryHit, type LibraryNote, type NoteKind,
@@ -38,8 +39,11 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
   const [selected, setSelected] = useState<LibraryNote | null>(null);
   const [editing, setEditing] = useState(false);
   // What the page editor opens with: the spot to put the caret, or a restored revision's text.
-  const [editInit, setEditInit] = useState<{ spot: EditSpot | null; init?: DocInit; key: number }>({ spot: null, key: 0 });
+  const [editInit, setEditInit] = useState<{ spot: EditSpot | null; anchor?: ViewAnchor | null; init?: DocInit; key: number }>({ spot: null, key: 0 });
   const articleRef = useRef<HTMLDivElement>(null);
+  // The sheet's scroller (shared by the reading view and the editor): switching keeps the same text on screen.
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const restore = useRef<{ view: ViewAnchor | null } | null>(null);
   const [loading, setLoading] = useState(true);
   // Phones: list and note stack (one at a time); the note's links and history become tabs.
   const phone = useMedia('(max-width: 767px)');
@@ -80,11 +84,29 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
     getNote(noteId).then(setSelected).catch(() => toast({ variant: 'destructive', title: 'Note not found' }));
   }, [noteId, toast]);
 
-  const startEdit = useCallback((n: LibraryNote | null, spot: EditSpot | null = null, init?: DocInit) => {
+  const startEdit = useCallback((n: LibraryNote | null, spot: EditSpot | null = null, init?: DocInit, anchor?: ViewAnchor | null) => {
     if (!n) { setSelected(null); onOpenNote(null); }
+    // Pencil / E: keep the text that's at the top of the sheet where it is, caret on that line.
+    let a = anchor;
+    if (a === undefined && n && !init) {
+      const root = articleRef.current; const sc = sheetRef.current;
+      a = root && sc ? anchorInRendered(root, sc) : null;
+      if (!spot && a) spot = a.spot;
+    }
     // flushSync: the editor mounts and focuses inside the click/tap, so iOS raises the keyboard.
-    flushSync(() => { setEditInit({ spot, init, key: Date.now() }); setEditing(true); });
+    flushSync(() => { setEditInit({ spot, anchor: init ? null : a, init, key: Date.now() }); setEditing(true); });
   }, [onOpenNote]);
+
+  // Back from the editor: the reading sheet shows the text that was at the top of the editor's screen.
+  useLayoutEffect(() => {
+    const r = restore.current;
+    if (!r || editing) return;
+    const root = articleRef.current; const sc = sheetRef.current;
+    if (!root || !sc) return;
+    restore.current = null;
+    const apply = () => applyInRendered(root, sc, r.view);
+    apply(); requestAnimationFrame(apply);
+  }, [editing, selected]);
 
   // Double-click (or double-tap) the note's text to write at that spot.
   const onDouble = useCallback((x: number, y: number) => {
@@ -98,7 +120,8 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
       return Math.min(1, (pre + at) / total);
     });
     window.getSelection()?.removeAllRanges();
-    startEdit(selected, spot);
+    // The double-clicked line stays at the same height on screen.
+    startEdit(selected, spot, undefined, spot ? { spot, y: lineTopAt(x, y) } : undefined);
   }, [selected, editing, startEdit]);
   const dbl = useDoubleActivate(onDouble);
 
@@ -201,10 +224,10 @@ export function LibraryView({ noteId, onOpenNote, query, onRead }: Props) {
             )}
           </div>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 md:p-8">
+        <div ref={sheetRef} data-doc-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 md:p-8">
         {editing ? (
-          <DocEditor key={editInit.key} note={selected} spot={editInit.spot} init={editInit.init} layout="inline"
-            onSaved={editorSaved} onClose={(n) => { if (n) setSelected(n); setEditing(false); refresh(); }} />
+          <DocEditor key={editInit.key} note={selected} spot={editInit.spot} anchor={editInit.anchor} init={editInit.init} layout="inline"
+            onSaved={editorSaved} onClose={(n, _caret, view) => { restore.current = { view: view ?? null }; if (n) setSelected(n); setEditing(false); refresh(); }} />
         ) : selected ? (
           <article className="mx-auto max-w-3xl">
             <div className="mb-1 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
