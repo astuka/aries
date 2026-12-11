@@ -19,6 +19,7 @@ import {
 import { useVisualViewport } from '@/views/library/touch';
 import { countWords, libraryExtensions, roundTripsCleanly, tidyBlankLines } from './rich-markdown';
 import { findInMarkdown, findSpot, spotFromText, type EditSpot } from './edit-spot';
+import { anchorInEditor, anchorInTextarea, applyInEditor, applyInTextarea, type ViewAnchor } from './view-anchor';
 import './doc-editor.css';
 
 export type DocInit = { title?: string; body?: string; tags?: string[]; kind?: NoteKind };
@@ -31,10 +32,14 @@ type Props = {
   init?: DocInit;
   /** Put the caret here (double-clicked text, or the page being read). */
   spot?: EditSpot | null;
+  /** Where the screen was when writing started: this text goes back to the same height on screen.
+   *  undefined = put `spot` near the top; null = start of the note. */
+  anchor?: ViewAnchor | null;
   layout: 'overlay' | 'inline';
   onSaved: (n: LibraryNote) => void;
-  /** Called after any pending save finished, with where the caret was (so the reader can open at that page). */
-  onClose: (latest: LibraryNote | null, caret?: EditSpot | null) => void;
+  /** Called after any pending save finished, with where the caret was and what was at the top of the screen
+   *  (so the reader comes back showing the same text). */
+  onClose: (latest: LibraryNote | null, caret?: EditSpot | null, view?: ViewAnchor | null) => void;
 };
 
 const AUTOSAVE_IDLE = 1200;
@@ -45,7 +50,7 @@ export function DocEditor(props: Props) {
   return props.layout === 'overlay' ? createPortal(body, document.body) : body;
 }
 
-function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
+function DocEditorInner({ note, init, spot, anchor, layout, onSaved, onClose }: Props) {
   const { toast } = useToast();
   const startBody = init?.body ?? note?.body ?? '';
   const [title, setTitle] = useState(init?.title ?? note?.title ?? '');
@@ -185,6 +190,28 @@ function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
       return spotFromText(text, doc.textBetween(0, from, ' ', ' ').length);
     } catch { return null; }
   };
+  // What's at the top of the screen now (the reader shows the same text after Done).
+  const scrollEl = (): HTMLElement | null => {
+    if (layout === 'overlay') return scroller.current;
+    const el = modeRef.current === 'page' ? editorRef.current?.view.dom : mdRef.current;
+    return (el?.closest('[data-doc-scroll]') as HTMLElement | null) ?? null;
+  };
+  // The place we were opened at (or switched to) and the scroll offsets that show it: if you never scroll,
+  // Done hands back that exact place, so the reader returns to exactly the page you came from.
+  const placed = useRef<{ anchor: ViewAnchor | null; sc: number; ta: number; mode: 'page' | 'markdown' } | null>(null);
+  const notePlaced = (a: ViewAnchor | null) => {
+    placed.current = { anchor: a, sc: scrollEl()?.scrollTop ?? 0, ta: mdRef.current?.scrollTop ?? 0, mode: modeRef.current };
+  };
+  const viewAnchor = (): ViewAnchor | null => {
+    const p = placed.current;
+    if (p && p.mode === modeRef.current && Math.abs((scrollEl()?.scrollTop ?? 0) - p.sc) < 2 && Math.abs((mdRef.current?.scrollTop ?? 0) - p.ta) < 2) return p.anchor;
+    try {
+      const sc = scrollEl();
+      if (modeRef.current === 'markdown') return mdRef.current ? anchorInTextarea(mdRef.current, sc) : null;
+      const ed = editorRef.current;
+      return ed && sc ? anchorInEditor(ed, sc) : null;
+    } catch { return null; }
+  };
 
   const close = useCallback(async () => {
     await save();
@@ -194,7 +221,7 @@ function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
     } else if (s === 'untitled' && (latest.current.currentBody().trim() || base.current)) {
       if (!window.confirm('A book needs a title to be saved. Close without saving?')) { titleRef.current?.focus(); return; }
     }
-    onClose(base.current, caretSpot());
+    onClose(base.current, caretSpot(), viewAnchor());
   }, [save, onClose]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const keepMine = async () => { if (theirs) await save(theirs); };
@@ -210,60 +237,85 @@ function DocEditorInner({ note, init, spot, layout, onSaved, onClose }: Props) {
   };
 
   // ---- page <-> markdown mode ----
+  // Switching keeps the same text at the top of the screen.
+  const keepPlace = useRef<ViewAnchor | null | undefined>(undefined);
   const toMarkdown = () => {
     if (mode === 'markdown') return;
+    keepPlace.current = viewAnchor();
     setMdText(editorRef.current?.getMarkdown() ?? mdText);
     setMode('markdown');
-    requestAnimationFrame(() => mdRef.current?.focus());
   };
   const toPage = () => {
     if (mode === 'page') return;
     const g = roundTripsCleanly(mdText);
     if (!g.ok && !window.confirm('Some of this markdown (raw HTML, front matter, footnotes or images) has no place on the page and would be changed. Switch anyway?')) return;
+    keepPlace.current = viewAnchor();
     editorRef.current?.commands.setContent(tidyBlankLines(mdText), { contentType: 'markdown', emitUpdate: false });
     setMode('page');
     // "Switch anyway" accepted a change to the stored text: save it, or the note keeps reopening as markdown.
     if (!g.ok) scheduleRef.current();
-    requestAnimationFrame(() => editorRef.current?.commands.focus());
   };
+  useLayoutEffect(() => {
+    const a = keepPlace.current;
+    if (a === undefined) return;
+    keepPlace.current = undefined;
+    const sc = scrollEl();
+    if (mode === 'markdown') {
+      const ta = mdRef.current; if (!ta) return;
+      ta.focus({ preventScroll: true });
+      applyInTextarea(ta, sc, a);
+    } else {
+      const ed = editorRef.current; if (!ed || !sc) return;
+      ed.commands.focus(undefined, { scrollIntoView: false });
+      applyInEditor(ed, sc, a);
+    }
+    notePlaced(a);
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- put the caret where the reader double-clicked (inside the opening gesture, so iOS shows the keyboard) ----
+  // The screen doesn't move: the text that was at the top (or the double-clicked line) stays where it was.
   useLayoutEffect(() => {
     const ed = editorRef.current;
+    const place: ViewAnchor | null = anchor !== undefined ? anchor : spot ? { spot, y: null } : null;
+    const sc = scrollEl();
     if (mode !== 'page' || !ed) {
       if (!title.trim()) { titleRef.current?.focus(); return; }
-      // Markdown mode: put the caret at the double-clicked spot too, and scroll it into the middle of the view.
       const ta = mdRef.current; if (!ta) return;
       const at = spot ? findInMarkdown(ta.value, spot) : null;
       ta.focus({ preventScroll: true });
-      if (at != null) {
-        ta.setSelectionRange(at, at);
-        const lines = ta.value.split('\n'); const line = ta.value.slice(0, at).split('\n').length - 1;
-        requestAnimationFrame(() => {
-          const sc = layout === 'overlay' ? scroller.current : ta.closest('[data-doc-scroll]') as HTMLElement | null;
-          const target = (line / Math.max(1, lines.length)) * ta.scrollHeight;
-          if (ta.scrollHeight > ta.clientHeight + 4) ta.scrollTop = target - ta.clientHeight * 0.38;
-          else if (sc) sc.scrollTop = ta.offsetTop + target - sc.clientHeight * 0.38;
-        });
-      }
+      if (at != null) ta.setSelectionRange(at, at);
+      const apply = () => { applyInTextarea(ta, sc, place); notePlaced(place); };
+      apply(); requestAnimationFrame(apply);
       return;
     }
     if (!note && !title.trim()) { titleRef.current?.focus(); return; }
     const pos = spot ? findSpot(ed.state.doc, spot) : null;
     if (pos != null) ed.commands.setTextSelection(pos); else ed.commands.setTextSelection(1);
     ed.commands.focus(undefined, { scrollIntoView: false });
-    // Centre the caret in the page (the editor's own scrollIntoView only nudges it to the edge).
-    requestAnimationFrame(() => {
-      const sc = layout === 'overlay' ? scroller.current : ed.view.dom.closest('[data-doc-scroll]') as HTMLElement | null;
-      if (!sc) return;
-      try {
-        const c = ed.view.coordsAtPos(ed.state.selection.from);
-        const r = sc.getBoundingClientRect();
-        sc.scrollTop += c.top - r.top - r.height * 0.38;
-      } catch { /* not laid out */ }
-    });
+    if (!sc) return;
+    // Once now (no flash of the wrong place), once after the next layout (fonts, images) to correct it.
+    const apply = () => { try { applyInEditor(ed, sc, place); } catch { /* not laid out */ } notePlaced(place); };
+    apply(); requestAnimationFrame(apply);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // The on-screen keyboard (iPhone/iPad) came up over the caret: lift just that line above it.
+  const hadKeyboard = useRef(false);
+  useEffect(() => {
+    const up = vv.keyboard > 0;
+    if (up && !hadKeyboard.current) {
+      const sc = scrollEl(); const ed = editorRef.current;
+      if (sc && ed && modeRef.current === 'page') {
+        try {
+          const c = ed.view.coordsAtPos(ed.state.selection.from);
+          const bottom = sc.getBoundingClientRect().bottom;
+          if (c.bottom > bottom - 16) sc.scrollTop += c.bottom - bottom + 48;
+        } catch { /* not laid out */ }
+      }
+    }
+    hadKeyboard.current = up;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vv.keyboard]);
 
   // ---- keys: Ctrl/Cmd+S saves, Esc closes (saving first), Ctrl/Cmd+K link ----
   const [linkOpen, setLinkOpen] = useState(false);

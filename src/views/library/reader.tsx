@@ -11,6 +11,7 @@ import { CoverFace } from './book-art';
 import { PAD, PageSheet, usePagination, type PageModel } from './pages';
 import { DocEditor } from '@/components/library/doc-editor';
 import { findInMarkdown, spotAtStartOf, spotFromPoint, useDoubleActivate, type EditSpot } from '@/components/library/edit-spot';
+import { lineTopAt, type ViewAnchor } from '@/components/library/view-anchor';
 import { savePage, savedPage } from './data';
 import { useCoarse } from './touch';
 
@@ -62,7 +63,7 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
 
   // ---- open / close choreography ----
   const [phase, setPhase] = useState<Phase>('in');
-  const [editing, setEditing] = useState<false | { spot: EditSpot | null }>(startEditing ? { spot: null } : false);
+  const [editing, setEditing] = useState<false | { spot: EditSpot | null; anchor: ViewAnchor | null }>(startEditing ? { spot: null, anchor: null } : false);
 
   // While the page editor is open it autosaves often: keep the typeset book on the version you opened (re-setting
   // a long manuscript on every save would stall typing), and re-paginate once the editor closes.
@@ -77,20 +78,27 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
   const [v, setV] = useState(() => { const p = savedPage(note.id); return single ? p : Math.floor(p / 2); });
   useEffect(() => { if (pages && v > views - 1) setV(Math.max(0, views - 1)); }, [pages, v, views]);
   const firstPage = single ? v : v * 2;
-  // After Done: turn to the page holding the caret (once the book is re-typeset with the saved text).
-  const [returnSpot, setReturnSpot] = useState<EditSpot | null>(null);
+  // After Done: open at the page showing the text that was at the top of the editor's screen (not the caret:
+  // you may have scrolled away from it), once the book is re-typeset with the saved text. If the editor never left
+  // the start, or still shows the page you were reading, stay on exactly that page.
+  const editFrom = useRef<number>(0); // first page index shown when writing started
+  const [returnTo, setReturnTo] = useState<{ view: ViewAnchor | null; same?: boolean } | null>(null);
   useEffect(() => {
-    if (!returnSpot || editing || !pages || measurer) return;
-    setReturnSpot(null);
-    const off = findInMarkdown(book.body, returnSpot);
-    if (off == null) return;
+    if (!returnTo || editing || !pages || measurer) return;
+    setReturnTo(null);
+    const toV = (page: number) => (single ? page : Math.floor(page / 2));
+    const from = editFrom.current;
+    if (returnTo.same) { setV(toV(from)); return; }
+    if (!returnTo.view) { setV(toV(from <= 1 ? from : 1)); return; }
+    const off = findInMarkdown(book.body, returnTo.view.spot);
+    if (off == null) { setV(toV(from)); return; }
     let page = -1;
     pages.forEach((pg, i) => {
       if (pg.kind !== 'content') return;
       if (pg.content.blocks.some((b) => (b.start ?? Infinity) <= off) || (pg.content.title && page < 0)) page = i;
     });
-    if (page >= 0) setV(single ? page : Math.floor(page / 2));
-  }, [returnSpot, editing, pages, measurer, book.body, single]);
+    setV(toV(page < 0 ? from : page));
+  }, [returnTo, editing, pages, measurer, book.body, single]);
   useEffect(() => { if (pages) savePage(note.id, firstPage); }, [note.id, firstPage, pages]);
   const pageAt = useCallback((i: number): PageModel | undefined => {
     if (!pages || i < 0) return undefined;
@@ -267,21 +275,28 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
 
   // ---- writing: pencil / E opens the page editor at the page you're reading; double-click opens it at that spot ----
   const pagesRef = useRef<HTMLDivElement>(null);
-  const openEditor = useCallback((spot: EditSpot | null) => {
+  const firstPageRef = useRef(firstPage); firstPageRef.current = firstPage;
+  const openEditor = useCallback((spot: EditSpot | null, anchor: ViewAnchor | null) => {
     cancelPendingTurn();
+    editFrom.current = firstPageRef.current;
     // flushSync: the editor mounts and takes focus inside this click/tap, so iOS raises the keyboard.
-    flushSync(() => setEditing({ spot }));
+    flushSync(() => setEditing({ spot, anchor }));
   }, []);
   const pageStartSpot = useCallback(() => {
     const first = pagesRef.current?.querySelector<HTMLElement>('.book-prose .blk[data-start]') ?? null;
     const start = Number(first?.dataset.start ?? 0);
     return spotAtStartOf(first, book.body.length ? start / book.body.length : 0);
   }, [book.body.length]);
-  const editHere = useCallback(() => openEditor(pageStartSpot()), [openEditor, pageStartSpot]);
+  // Pencil / E: the first line of the page you're reading opens at the top of the editor's screen.
+  const editHere = useCallback(() => {
+    const s = pageStartSpot();
+    openEditor(s, s ? { spot: s, y: null } : null);
+  }, [openEditor, pageStartSpot]);
   const onDouble = useCallback((x: number, y: number) => {
     if (phase !== 'open' || editing || flipping.current) return;
     const prose = document.elementFromPoint(x, y)?.closest<HTMLElement>('.lib-pages .book-prose') ?? null;
     let spot: EditSpot | null = null;
+    let lineY: number | null = null;
     if (prose) {
       // The reader is user-select:none (swipes); caret hit-testing needs selectable text for a moment.
       const prev = prose.style.userSelect;
@@ -291,10 +306,13 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
         const st = Number(blk?.dataset.start ?? 0);
         return book.body.length ? Math.min(1, (st + at) / book.body.length) : 0;
       });
+      if (spot) lineY = lineTopAt(x, y);
       prose.style.userSelect = prev; prose.style.removeProperty('-webkit-user-select');
     }
     window.getSelection()?.removeAllRanges();
-    openEditor(spot ?? pageStartSpot());
+    // The double-clicked line stays at the same height on screen, caret on the clicked word.
+    if (spot) openEditor(spot, { spot, y: lineY });
+    else { const s = pageStartSpot(); openEditor(s, s ? { spot: s, y: null } : null); }
   }, [phase, editing, book.body.length, openEditor, pageStartSpot]);
   const dbl = useDoubleActivate(onDouble);
   const [tocOpen, setTocOpen] = useState(false);
@@ -445,8 +463,13 @@ export function Reader({ note, fromRect, startEditing, onSaved, onDesk, onClosed
       </div>}
 
       {editing && (
-        <DocEditor note={note} spot={editing.spot} layout="overlay" onSaved={onSaved}
-          onClose={(n, caret) => { if (n) onSaved(n); setReturnSpot(caret ?? null); setEditing(false); }} />
+        <DocEditor note={note} spot={editing.spot} anchor={editing.anchor} layout="overlay" onSaved={onSaved}
+          onClose={(n, _caret, view) => {
+            if (n) onSaved(n);
+            // Never scrolled away from where it opened: back to exactly the page you were on.
+            setReturnTo(view === editing.anchor ? { view: null, same: true } : { view: view ?? null });
+            setEditing(false);
+          }} />
       )}
 
       {tocOpen && phase === 'open' && !editing && (
