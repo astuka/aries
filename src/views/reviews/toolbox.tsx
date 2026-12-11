@@ -1,5 +1,5 @@
 // The toolbox drawer that slides out of the table edge, and the numbered notes pad.
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { motion } from 'motion/react';
 import { ArrowUpRight, Check, ChevronDown, ChevronUp, Circle, Hand, Maximize, Minus, MousePointer2, NotebookPen, PenLine, Pencil, Plus, Pointer, PointerOff, Redo2, Square, Trash2, Type, Undo2, X } from 'lucide-react';
@@ -82,18 +82,51 @@ export function Toolbox(p: Props) {
   );
 }
 
-/** One note on the pad (a mark's comment, or the overall note). While written it is a one-line field; Enter / Esc
- *  commits and it turns back into the whole text, wrapped. Same code for both so they behave the same. */
-function NoteField({ writing, value, onChange, onFocus, onBlur, onFinish, inputRef, placeholder, emptyText, testId, textTestId }: {
-  writing: boolean; value: string; onChange: (v: string) => void;
+/** Grow a wrapped textarea to fit its text (no inner scrollbar, up to `max` px). */
+function useAutoGrow(el: RefObject<HTMLTextAreaElement | null>, on: boolean, value: string, max = Infinity) {
+  useLayoutEffect(() => {
+    const t = el.current;
+    if (!t) return;
+    if (!on) { t.style.height = ''; return; }
+    t.style.height = 'auto';
+    t.style.height = `${Math.min(max, t.scrollHeight)}px`;
+  }, [el, on, value, max]);
+}
+
+/** Character offset of a click inside a plain-text element (so editing starts where you clicked), or null. */
+function caretFromClick(e: MouseEvent, el: Element | null): number | null {
+  if (!el) return null;
+  const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+  let node: Node | null = null, offset = 0;
+  if (doc.caretPositionFromPoint) { const p = doc.caretPositionFromPoint(e.clientX, e.clientY); if (p) { node = p.offsetNode; offset = p.offset; } }
+  else if (document.caretRangeFromPoint) { const r = document.caretRangeFromPoint(e.clientX, e.clientY); if (r) { node = r.startContainer; offset = r.startOffset; } }
+  if (!node || !el.contains(node)) return null;
+  // Text before the clicked node + offset within it (the note is one text node, but be safe).
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n = 0;
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+    if (t === node) return n + offset;
+    n += t.textContent?.length ?? 0;
+  }
+  return null;
+}
+
+/** One note on the pad (a mark's comment, or the overall note). Same code for both so they behave the same.
+ *  A new (empty) note is written as a one-line field. Editing a note that already has text shows the whole text,
+ *  wrapped, with the caret where you clicked (Jacob: no scrolling sideways through a long note to find the spot).
+ *  Enter / Esc commits and it turns back into the whole text. */
+function NoteField({ writing, wrapped, value, onChange, onFocus, onBlur, onFinish, inputRef, placeholder, emptyText, testId, textTestId }: {
+  writing: boolean; wrapped: boolean; value: string; onChange: (v: string) => void;
   onFocus?: () => void; onBlur: () => void; onFinish: () => void;
   inputRef: (el: HTMLTextAreaElement | null) => void;
   placeholder: string; emptyText: string; testId: string; textTestId: string;
 }) {
+  const own = useRef<HTMLTextAreaElement | null>(null);
+  useAutoGrow(own, writing && wrapped, value);
   if (writing) {
     return (
       <textarea
-        ref={inputRef}
+        ref={(el) => { own.current = el; inputRef(el); }}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onFocus={onFocus}
@@ -103,15 +136,16 @@ function NoteField({ writing, value, onChange, onFocus, onBlur, onFinish, inputR
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onFinish(); }
           else if (e.key === 'Escape') { e.preventDefault(); onFinish(); }
         }}
-        rows={1} wrap="off" enterKeyHint="done"
+        rows={1} wrap={wrapped ? 'soft' : 'off'} enterKeyHint="done"
         placeholder={placeholder}
-        className="block w-full resize-none overflow-hidden whitespace-pre bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50 pointer-coarse:text-[16px]"
+        className={`block w-full resize-none overflow-hidden bg-transparent text-sm leading-[28px] outline-none placeholder:italic placeholder:opacity-50 pointer-coarse:text-[16px] ${wrapped ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'}`}
+        data-wrapped={wrapped ? 'true' : 'false'}
         data-testid={testId}
       />
     );
   }
   return value.trim()
-    ? <p className="whitespace-pre-wrap break-words text-sm leading-[28px]" data-testid={textTestId}>{value}</p>
+    ? <p className="whitespace-pre-wrap break-words text-sm leading-[28px]" data-note-text data-testid={textTestId}>{value}</p>
     : <p className="text-sm italic leading-[28px] opacity-45">{emptyText}</p>;
 }
 
@@ -130,14 +164,22 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
   opener?: boolean;
 }) {
   const refs = useRef<Record<string, HTMLTextAreaElement | null>>({});
-  // The row being written: a one-line field. Every other row shows its whole comment, wrapped. Enter commits.
+  // The row being written. Every other row shows its whole comment, wrapped. Enter commits.
   const [editingId, setEditingId] = useState<string | null>(null);
-  const edit = (id: string) => {
+  // Editing a note that already had text: keep it wrapped (see NoteField). Decided when editing starts.
+  const [wrapped, setWrapped] = useState(false);
+  const textOf = (id: string) => (id === VERDICT_ID ? verdict : shapes.find((x) => x.id === id)?.comment ?? '');
+  const edit = (id: string, caret?: number | null) => {
     if (id !== VERDICT_ID) setSelectedId(id);
-    flushSync(() => setEditingId(id));           // render the field, then focus inside the same tap (iOS keyboard)
+    flushSync(() => { setWrapped(!!textOf(id).trim()); setEditingId(id); }); // render the field, then focus inside the same tap (iOS keyboard)
     const el = refs.current[id];
-    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    if (el) {
+      const at = caret == null ? el.value.length : Math.min(caret, el.value.length);
+      el.focus(); el.setSelectionRange(at, at);
+    }
   };
+  /** Click on a note's text: edit it with the caret at the clicked character. */
+  const editAt = (id: string, e: MouseEvent<HTMLElement>) => edit(id, caretFromClick(e, e.currentTarget.querySelector('[data-note-text]')));
   useEffect(() => { if (focusId) setTimeout(() => edit(focusId), 30); }, [focusId]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Enter / Done: keep the text, drop the "active" look (row highlight + dashed box on the mark). */
   const finish = (id: string) => {
@@ -185,7 +227,7 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
         {(() => {
           const writing = editingId === VERDICT_ID;
           return (
-            <div onClick={() => { if (!writing) edit(VERDICT_ID); }} data-testid="verdict-row" data-state={writing ? 'editing' : 'done'}
+            <div onClick={(e) => { if (!writing) editAt(VERDICT_ID, e); }} data-testid="verdict-row" data-state={writing ? 'editing' : 'done'}
               className={`mb-2 cursor-text rounded px-1 py-1 ${writing ? 'bg-[hsl(var(--view-accent)/0.18)] ring-1 ring-[hsl(var(--view-accent))]' : ''}`}>
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[11px] uppercase tracking-wider opacity-60">Overall note (optional)</span>
@@ -201,7 +243,7 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
                 )}
               </div>
               <NoteField
-                writing={writing} value={verdict} onChange={setVerdict}
+                writing={writing} wrapped={wrapped} value={verdict} onChange={setVerdict}
                 onBlur={() => setEditingId((e) => (e === VERDICT_ID ? null : e))}
                 onFinish={() => finish(VERDICT_ID)}
                 inputRef={(el) => { refs.current[VERDICT_ID] = el; }}
@@ -217,7 +259,7 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
           const active = writing || selectedId === s.id;
           const comment = s.comment ?? '';
           return (
-            <div key={s.id} onClick={() => { if (!writing) edit(s.id); }} data-testid={`note-${i + 1}`} data-state={writing ? 'editing' : 'done'}
+            <div key={s.id} onClick={(e) => { if (!writing) editAt(s.id, e); }} data-testid={`note-${i + 1}`} data-state={writing ? 'editing' : 'done'}
               className={`group/note mb-1.5 flex cursor-text gap-2 rounded px-1 py-1 ${active ? 'bg-[hsl(var(--view-accent)/0.18)] ring-1 ring-[hsl(var(--view-accent))]' : ''}`}>
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 border-white text-xs font-bold shadow"
                 style={{ background: COLORS[s.color], color: s.color === 'yellow' || s.color === 'white' ? '#111' : '#fff', borderColor: s.color === 'white' ? '#111' : '#fff' }}>{i + 1}</span>
@@ -239,7 +281,7 @@ export function NotesPad({ shapes, verdict, setVerdict, selectedId, setSelectedI
                   </span>
                 </div>
                 <NoteField
-                  writing={writing} value={comment} onChange={(v) => onComment(s.id, v)}
+                  writing={writing} wrapped={wrapped} value={comment} onChange={(v) => onComment(s.id, v)}
                   onFocus={onCommentFocus}
                   onBlur={() => { onCommentBlur(); setEditingId((e) => (e === s.id ? null : e)); }}
                   onFinish={() => finish(s.id)}
@@ -424,6 +466,9 @@ export function CommentSheet({ shape, index, bottom, onComment, onFocus, onBlur,
   onComment: (text: string) => void; onFocus: () => void; onBlur: () => void; onDelete: () => void; onClose: () => void;
 }) {
   const ta = useRef<HTMLTextAreaElement>(null);
+  // A mark that already has a comment: show the whole comment wrapped, not one long sideways-scrolling line.
+  const [wrapped] = useState(() => !!shape.comment?.trim());
+  useAutoGrow(ta, wrapped, shape.comment ?? '', 160);
   /** Done = Enter: keep the comment, close the sheet, deselect the mark (no more active styling). */
   const done = () => { ta.current?.blur(); onClose(); };
   return (
@@ -436,10 +481,10 @@ export function CommentSheet({ shape, index, bottom, onComment, onFocus, onBlur,
         <button onClick={onClose} className="grid h-11 w-11 place-items-center rounded-full opacity-70" aria-label="Close comment"><ChevronDown className="h-5 w-5" /></button>
       </div>
       <div className="flex items-center gap-2 px-3 pb-3">
-        <textarea ref={ta} value={shape.comment ?? ''} onChange={(e) => onComment(e.target.value)} onFocus={onFocus} onBlur={onBlur} rows={1} wrap="off"
+        <textarea ref={ta} value={shape.comment ?? ''} onChange={(e) => onComment(e.target.value)} onFocus={onFocus} onBlur={onBlur} rows={1} wrap={wrapped ? 'soft' : 'off'}
           placeholder={shape.type === 'text' ? 'Extra comment (optional)' : 'What about it? (optional)'} enterKeyHint="done"
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); done(); } }}
-          className="h-11 min-w-0 flex-1 resize-none overflow-hidden whitespace-pre rounded-md border border-[hsl(var(--paper-edge))] bg-white/60 px-2 py-2 text-[16px] leading-snug outline-none focus:border-[hsl(var(--view-accent))]"
+          className={`min-w-0 flex-1 resize-none rounded-md ${wrapped ? 'min-h-11 overflow-y-auto whitespace-pre-wrap break-words' : 'h-11 overflow-hidden whitespace-pre'} border border-[hsl(var(--paper-edge))] bg-white/60 px-2 py-2 text-[16px] leading-snug outline-none focus:border-[hsl(var(--view-accent))]`}
           data-testid="comment-sheet" />
         <button onMouseDown={(e) => e.preventDefault()} onClick={done} data-testid="comment-done"
           className="tactile inline-flex h-11 shrink-0 items-center gap-1 rounded-full bg-[hsl(var(--view-accent))] px-4 font-semibold text-stone-950"><Check className="h-4 w-4" />Done</button>
