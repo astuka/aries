@@ -43,7 +43,7 @@ export function Toolbox(p: Props) {
       <div className="review-drawer flex items-center gap-3 rounded-t-xl px-4 pb-3 pt-3" onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex gap-1">
           {TOOLS.map((t) => (
-            <button key={t.id} className={btn(p.tool === t.id)} onClick={() => p.setTool(t.id)} title={`${t.label} (${t.key})`} aria-label={t.label} data-tool={t.id}>
+            <button key={t.id} className={btn(p.tool === t.id)} onClick={() => p.setTool(t.id)} title={`${t.label} (${t.key})`} aria-label={t.label} aria-pressed={p.tool === t.id} data-tool={t.id}>
               <t.icon className="h-5 w-5" />
             </button>
           ))}
@@ -59,7 +59,7 @@ export function Toolbox(p: Props) {
         <div className="h-8 w-px bg-black/40" />
         <div className="flex items-center gap-1" title="Stroke / text size ([ and ])">
           {STROKES.map((s) => (
-            <button key={s} className={btn(p.stroke === s)} onClick={() => p.setStroke(s)} aria-label={`stroke ${s}`}>
+            <button key={s} className={btn(p.stroke === s)} onClick={() => p.setStroke(s)} aria-label={`stroke ${s}`} aria-pressed={p.stroke === s} data-stroke={s}>
               <span className="rounded-full" style={{ width: 22, height: 2 + s * 2, background: COLORS[p.color] }} />
             </button>
           ))}
@@ -329,7 +329,7 @@ function Strokes({ stroke, setStroke, color }: { stroke: number; setStroke: (s: 
   return (
     <>
       {STROKES.map((w) => (
-        <button key={w} className={tbtn(stroke === w)} onClick={() => setStroke(w)} aria-label={`stroke ${w}`} aria-pressed={stroke === w}>
+        <button key={w} className={tbtn(stroke === w)} onClick={() => setStroke(w)} aria-label={`stroke ${w}`} aria-pressed={stroke === w} data-stroke={w}>
           <span className="rounded-full" style={{ width: 22, height: 2 + w * 2, background: COLORS[color] }} />
         </button>
       ))}

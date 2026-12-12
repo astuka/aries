@@ -35,9 +35,9 @@ export function ReviewsView() {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [hist, setHist] = useState<Hist>({ past: [], present: [], future: [] });
   const [verdict, setVerdict] = useState('');
-  const [tool, setTool] = useState<Tool>('circle');
+  const [tool, setTool] = useState<Tool>('freehand');
   const [color, setColor] = useState<ColorName>('red');
-  const [stroke, setStroke] = useState<number>(2);
+  const [stroke, setStroke] = useState<number>(STROKES[0]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [toolboxOpen, setToolboxOpen] = useState(true);
