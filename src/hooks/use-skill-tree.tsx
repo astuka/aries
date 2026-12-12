@@ -66,6 +66,10 @@ interface SkillTreeContextType {
   archiveNode: (id: string) => Promise<ArchivedNode | null>;
   /** `patch` runs on the restored nodes before the single save (e.g. re-adding belts into it). */
   restoreArchivedNode: (a: ArchivedNode, patch?: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>) => void;
+  /** Batch soft delete: archives multiple nodes (skipping goals) in one save. */
+  archiveNodes: (ids: string[]) => Promise<ArchivedNode[]>;
+  /** Batch undo of archiveNodes in one save (restoring internal edges too). */
+  restoreArchivedNodes: (list: ArchivedNode[], patch?: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>) => void;
 }
 
 export type ArchivedNode = { node: SkillNode; edges: SkillEdge[]; archiveId: string | null };
@@ -499,6 +503,90 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
     saveToDB(newData);
     if (a.archiveId) {
       void supabase.from('skill_tree_archive').update({ restored_at: new Date().toISOString() }).eq('id', a.archiveId)
+        .then(({ error }) => { if (error) console.error('mark archive restored failed:', error); });
+    }
+  }, [saveToDB]);
+
+  const archiveNodes = useCallback(async (ids: string[]): Promise<ArchivedNode[]> => {
+    const cur = dataRef.current;
+    const unique = [...new Set(ids)].filter(id => {
+      const n = cur.nodes[id];
+      return n && n.type !== 'goal';
+    });
+    if (unique.length === 0) return [];
+    const removedSet = new Set(unique);
+    const nodes = { ...cur.nodes };
+    const perNodeEdges = new Map<string, SkillEdge[]>();
+    for (const id of unique) {
+      perNodeEdges.set(id, Object.values(cur.edges).filter(e => e.source === id || e.target === id));
+      delete nodes[id];
+    }
+    for (const n of Object.values(nodes)) {
+      const hasBelt = n.factoryOut?.some(b => removedSet.has(b.to));
+      const hasReq = n.questRequires?.some(r => removedSet.has(r));
+      if (hasBelt || hasReq) {
+        nodes[n.id] = {
+          ...nodes[n.id],
+          ...(hasBelt ? { factoryOut: n.factoryOut!.filter(b => !removedSet.has(b.to)) } : {}),
+          ...(hasReq ? { questRequires: n.questRequires!.filter(r => !removedSet.has(r)) } : {}),
+        };
+      }
+    }
+    const newEdges = { ...cur.edges };
+    for (const e of Object.values(cur.edges)) {
+      if (removedSet.has(e.source) || removedSet.has(e.target)) delete newEdges[e.id];
+    }
+    const newData = { ...cur, nodes, edges: newEdges };
+    dataRef.current = newData;
+    setData(newData);
+    saveToDB(newData);
+
+    const archiveIdByNode = new Map<string, string>();
+    try {
+      const rows = unique.map(id => ({
+        node_id: id,
+        label: cur.nodes[id].label,
+        node: cur.nodes[id],
+        edges: perNodeEdges.get(id) ?? [],
+        archived_by: 'app',
+      }));
+      const { data: inserted, error } = await supabase.from('skill_tree_archive')
+        .insert(rows).select('id, node_id');
+      if (error) throw error;
+      for (const r of (inserted as Array<{ id: string; node_id: string }> | null) ?? []) {
+        archiveIdByNode.set(r.node_id, r.id);
+      }
+    } catch (err) {
+      console.error('batch archive copy failed (undo still works this session):', err);
+    }
+    return unique.map(id => ({
+      node: cur.nodes[id],
+      edges: perNodeEdges.get(id) ?? [],
+      archiveId: archiveIdByNode.get(id) ?? null,
+    }));
+  }, [saveToDB]);
+
+  const restoreArchivedNodes = useCallback((list: ArchivedNode[], patch?: (nodes: Record<string, SkillNode>) => Record<string, SkillNode>) => {
+    if (list.length === 0 && !patch) return;
+    const cur = dataRef.current;
+    const restored: Record<string, SkillNode> = { ...cur.nodes };
+    for (const a of list) {
+      if (!restored[a.node.id]) restored[a.node.id] = a.node;
+    }
+    const finalNodes = patch ? patch(restored) : restored;
+    const edges = { ...cur.edges };
+    for (const a of list) {
+      for (const e of a.edges) {
+        if (finalNodes[e.source] && finalNodes[e.target]) edges[e.id] = e;
+      }
+    }
+    const newData = { ...cur, nodes: finalNodes, edges };
+    dataRef.current = newData;
+    setData(newData);
+    saveToDB(newData);
+    const archiveIds = list.map(a => a.archiveId).filter((x): x is string => Boolean(x));
+    if (archiveIds.length) {
+      void supabase.from('skill_tree_archive').update({ restored_at: new Date().toISOString() }).in('id', archiveIds)
         .then(({ error }) => { if (error) console.error('mark archive restored failed:', error); });
     }
   }, [saveToDB]);
@@ -1156,6 +1244,8 @@ export function SkillTreeProvider({ children }: { children: ReactNode }) {
         pullLever,
         archiveNode,
         restoreArchivedNode,
+        archiveNodes,
+        restoreArchivedNodes,
       }}
     >
       {children}

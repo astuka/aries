@@ -18,11 +18,11 @@ export function QuestTileArt({
   const cls = [
     'q-tile relative',
     dragging ? 'q-tile-dragging' : '',
-    state === 'in_progress' ? 'q-tile-pulse' : glowing || state === 'blocked' ? 'q-tile-glow' : '',
+    selected ? 'q-tile-glow' : state === 'in_progress' ? 'q-tile-pulse' : glowing || state === 'blocked' ? 'q-tile-glow' : '',
   ].join(' ');
   const border = shape === 'circle' ? 4 : shape === 'diamond' ? 5 : 4;
   return (
-    <div className={cls} style={{ width: px, height: px, ['--q-glow' as string]: linkSource ? '#fff3c4' : st.glow ?? 'transparent' }}>
+    <div className={cls} style={{ width: px, height: px, ['--q-glow' as string]: selected || linkSource ? '#fff3c4' : st.glow ?? 'transparent' }}>
       <div className={`q-shape-${shape} absolute inset-0`} style={{ background: frame }}>
         {state === 'complete' && (
           <div className={`q-shape-${shape} absolute inset-0`} style={{ background: 'linear-gradient(145deg,#fff1b8,#c8902c 55%,#8a5d17)' }} />

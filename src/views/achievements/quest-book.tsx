@@ -270,6 +270,203 @@ export function QuestBook({
   );
 }
 
+/** Group inspector for multi-selected quests: edit shared fields (status, icon, shape, size, chapter) or delete together. */
+export function MultiQuestBook({
+  selectedNodes, model, chapters, editMode, sheet, onClose, onSelectOne, onUpdateMany, onStatusMany, onDeleteMany, onToFactoryMany,
+}: {
+  selectedNodes: SkillNode[];
+  model: QuestModel;
+  chapters: Chapter[];
+  editMode: boolean;
+  sheet?: boolean;
+  onClose: () => void;
+  onSelectOne: (id: string) => void;
+  onUpdateMany: (patch: Partial<SkillNode>, filter?: (n: SkillNode) => boolean) => void;
+  onStatusMany: (s: SkillNodeStatus | null) => void;
+  onDeleteMany?: () => void;
+  onToFactoryMany?: () => void;
+}) {
+  const count = selectedNodes.length;
+  const deletable = selectedNodes.filter((n) => n.type !== 'goal');
+  const chapterMovable = selectedNodes.filter((n) => n.type !== 'skill' && n.type !== 'goal');
+  const routines = selectedNodes.filter((n) => n.type === 'routine');
+
+  // Determine shared values across the selection (null/undefined if mixed).
+  const sharedStatus = (() => {
+    const vals = new Set(selectedNodes.map((n) => (isComplete(n) ? 'complete' : n.status ?? '__active')));
+    return vals.size === 1 ? [...vals][0] : null;
+  })();
+  const sharedIcon = (() => {
+    const vals = new Set(selectedNodes.map((n) => questIconKey(n)));
+    return vals.size === 1 ? [...vals][0] : null;
+  })();
+  const sharedShape = (() => {
+    const vals = new Set(selectedNodes.map((n) => defaultShape(n, model.prereqs[n.id]?.length ?? 0)));
+    return vals.size === 1 ? [...vals][0] : null;
+  })();
+  const sharedSize = (() => {
+    const vals = new Set(selectedNodes.map((n) => defaultSize(n, model.prereqs[n.id]?.length ?? 0)));
+    return vals.size === 1 ? [...vals][0] : null;
+  })();
+  const sharedChapter = (() => {
+    if (!chapterMovable.length) return '';
+    const vals = new Set(chapterMovable.map((n) => n.questChapter ?? model.chapterOf[n.id] ?? ''));
+    return vals.size === 1 ? [...vals][0] : '';
+  })();
+
+  const content = (<>
+    <div data-sheet-drag={sheet ? '' : undefined} className={`flex items-start gap-3 border-b border-[hsl(var(--paper-edge))] ${sheet ? 'px-4 pb-3 pt-0' : 'p-4'}`}>
+      <div className="min-w-0 flex-1">
+        <div className="text-[11px] uppercase tracking-widest opacity-60">Group selection</div>
+        <h3 className={`font-display mt-0.5 leading-tight ${sheet ? 'text-lg' : 'text-xl'}`}>{count} quests selected</h3>
+        <div className="mt-1.5 flex max-h-20 flex-wrap gap-1 overflow-y-auto">
+          {selectedNodes.map((n) => (
+            <button
+              key={n.id}
+              onClick={() => onSelectOne(n.id)}
+              title="Click to inspect just this quest"
+              className="flex max-w-[160px] items-center gap-1 rounded-full border border-[hsl(var(--paper-edge))] bg-black/5 px-2 py-0.5 text-[11px] hover:bg-black/10"
+            >
+              <QuestIcon node={n} className="h-3 w-3 shrink-0 opacity-75" />
+              <span className="truncate">{n.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <button className="q-close rounded p-1 opacity-60 hover:bg-black/10 hover:opacity-100" onClick={onClose} aria-label="Clear selection (Esc)"><X className="h-4 w-4" /></button>
+    </div>
+
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 text-sm">
+      <section>
+        <div className="mb-1.5 flex items-baseline justify-between">
+          <h4 className="font-display text-sm opacity-80">Status (all {count})</h4>
+          {sharedStatus === null && <span className="text-[11px] italic opacity-55">Mixed</span>}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {NODE_STATUSES.map((s) => (
+            <button
+              key={s}
+              data-testid={`group-status-${s}`}
+              onClick={() => onStatusMany(s)}
+              className="q-chip rounded-full border px-2.5 py-0.5 text-xs transition-colors"
+              style={{
+                borderColor: STATE_STYLE[s].frame,
+                background: sharedStatus === s ? STATE_STYLE[s].frame : 'transparent',
+                color: sharedStatus === s ? '#1a140c' : 'inherit',
+              }}
+            >
+              {STATUS_LABEL[s]}
+            </button>
+          ))}
+          <button
+            data-testid="group-status-active"
+            onClick={() => onStatusMany(null)}
+            title="No status: these nodes take part in resets (damage if left unchecked)"
+            className="q-chip rounded-full border border-dashed border-[hsl(var(--paper-edge))] px-2.5 py-0.5 text-xs"
+            style={{ background: sharedStatus === '__active' ? 'hsl(var(--paper-edge))' : 'transparent' }}
+          >
+            Active (no status)
+          </button>
+        </div>
+      </section>
+
+      {editMode && (
+        <section className="space-y-3 rounded-md border border-dashed border-[hsl(var(--paper-edge))] p-3">
+          <h4 className="font-display text-sm opacity-80">Tile (all {count})</h4>
+          <div className="grid grid-cols-8 gap-1 min-[420px]:grid-cols-10">
+            {Object.entries(QUEST_ICONS).map(([key, Icon]) => (
+              <button
+                key={key}
+                title={key}
+                data-testid={`group-icon-${key}`}
+                onClick={() => onUpdateMany({ questIcon: key })}
+                className="flex aspect-square min-h-8 items-center justify-center rounded hover:bg-black/10"
+                style={sharedIcon === key ? { background: '#2a2119', color: '#f5d98a' } : undefined}
+              >
+                <Icon className="h-4 w-4" />
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="w-10 opacity-70">Shape</span>
+            {(['square', 'hex', 'circle', 'diamond'] as Shape[]).map((s) => (
+              <Chip key={s} on={sharedShape === s} onClick={() => onUpdateMany({ questShape: s })}>{s === 'hex' ? 'hexagon' : s}</Chip>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="w-10 opacity-70">Size</span>
+            {(['sm', 'md', 'lg'] as Size[]).map((s) => (
+              <Chip key={s} on={sharedSize === s} onClick={() => onUpdateMany({ questSize: s })}>{s === 'sm' ? 'small' : s === 'md' ? 'medium' : 'large'}</Chip>
+            ))}
+          </div>
+          {chapterMovable.length > 0 && (
+            <label className="flex items-center gap-2 text-xs">
+              <span className="w-10 opacity-70">Chapter</span>
+              <select
+                aria-label="Move selected quests to chapter"
+                data-testid="group-chapter"
+                className="flex-1 rounded border border-[hsl(var(--paper-edge))] bg-white/50 px-1 py-0.5"
+                value={sharedChapter}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  onUpdateMany({ questChapter: e.target.value, questX: undefined, questY: undefined }, (n) => n.type !== 'skill' && n.type !== 'goal');
+                }}
+              >
+                {!sharedChapter && <option value="">Mixed chapters…</option>}
+                {chapters.filter((c) => c.hubId).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+              </select>
+            </label>
+          )}
+        </section>
+      )}
+    </div>
+
+    <div className="space-y-2 border-t border-[hsl(var(--paper-edge))] p-3">
+      {onToFactoryMany && routines.length > 0 && (
+        <button onClick={onToFactoryMany} className="tactile flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md border border-[hsl(var(--paper-edge))] px-2 py-1.5 text-sm">
+          <Factory className="h-4 w-4 shrink-0" /> Put {routines.length} routine{routines.length === 1 ? '' : 's'} on the Factory floor
+        </button>
+      )}
+      {editMode && onDeleteMany && deletable.length > 0 && (
+        <button
+          onClick={onDeleteMany}
+          data-testid="delete-selected-quests"
+          className="tactile flex min-h-10 w-full items-center justify-center gap-1.5 rounded-md border-2 border-[#b3261e] bg-[#b3261e]/10 px-2 py-1.5 text-sm font-semibold text-[#9c1f18] hover:bg-[#b3261e] hover:text-white"
+        >
+          <Trash2 className="h-4 w-4 shrink-0" /> Delete {deletable.length} quest{deletable.length === 1 ? '' : 's'}
+        </button>
+      )}
+      {editMode && deletable.length < count && (
+        <p className="text-center text-[11px] opacity-60">The final goal cannot be deleted and will be skipped.</p>
+      )}
+    </div>
+  </>);
+
+  if (sheet) {
+    return (
+      <MapSheet label={`${count} quests selected`} onClose={onClose} className="q-book" handleClass="bg-black/25">
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="multi-quest-book">{content}</div>
+      </MapSheet>
+    );
+  }
+  return (
+    <motion.aside
+      key="multi-quest-book"
+      initial={{ x: 40, opacity: 0, rotate: 1.5 }}
+      animate={{ x: 0, opacity: 1, rotate: 0 }}
+      exit={{ x: 40, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+      className="q-book absolute bottom-3 right-3 top-3 z-40 flex w-[380px] max-w-[calc(100%-24px)] flex-col overflow-hidden rounded-lg"
+      onPointerDown={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label={`${count} quests selected`}
+      data-testid="multi-quest-book"
+    >
+      {content}
+    </motion.aside>
+  );
+}
+
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button onClick={onClick} className="q-chip rounded border px-2 py-0.5 capitalize" style={{ borderColor: on ? '#2a2119' : 'hsl(var(--paper-edge))', background: on ? '#2a2119' : 'transparent', color: on ? '#f5d98a' : 'inherit' }}>
