@@ -502,7 +502,9 @@ export function ReviewsView() {
                   <ZoomPill zoom={zoom} zoomIn={() => stageApi.current?.zoomBy(1.25)} zoomOut={() => stageApi.current?.zoomBy(0.8)} />
                 </div>
               )}
-              {touchUI && selIndex >= 0 && !notesOpen && !flying && (
+              {/* Touch comment sheet only when the Notes pad isn't already on the mat (iPad landscape shows the
+                  pad, and the selected mark's row there is the one editor; Jacob 2026-12-11: no second copy). */}
+              {touchUI && selIndex >= 0 && !notesOpen && !flying && (compact || notesCollapsed) && (
                 <CommentSheet key={selectedId} shape={shapes[selIndex]} index={selIndex} bottom={sheetBottom}
                   onComment={(text) => live(shapes.map((s) => (s.id === selectedId ? { ...s, comment: text } : s)))}
                   onFocus={() => { commentBefore.current = shapes; }}
