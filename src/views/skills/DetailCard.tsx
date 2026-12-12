@@ -396,3 +396,118 @@ function Section({ title, action, children }: { title: string; action?: React.Re
     </div>
   );
 }
+
+/** Group inspector for multi-selected skill nodes: edit shared fields (hue, rust speed) or archive together. */
+export function MultiDetailCard({
+  selectedNodes, editing, sheet, width, onClose, onSelectOne, onUpdateMany, onArchiveMany,
+}: {
+  selectedNodes: ComputedNode[];
+  editing: boolean;
+  sheet?: boolean;
+  width?: number;
+  onClose: () => void;
+  onSelectOne: (id: string) => void;
+  onUpdateMany: (patch: Record<string, unknown>, filter?: (n: ComputedNode) => boolean) => Promise<void>;
+  onArchiveMany: () => void;
+}) {
+  const count = selectedNodes.length;
+  const hue = selectedNodes[0]?.hueResolved ?? 285;
+  const accent = `oklch(0.78 0.14 ${hue})`;
+  const categories = selectedNodes.filter((n) => n.kind === 'category');
+  const skills = selectedNodes.filter((n) => n.kind !== 'milestone');
+  const sharedDecay = (() => {
+    if (!skills.length) return '';
+    const vals = new Set(skills.map((n) => String(n.decay ?? 1)));
+    return vals.size === 1 ? [...vals][0] : '';
+  })();
+  const frame = {
+    background: `linear-gradient(160deg, oklch(0.19 0.04 ${hue}), oklch(0.12 0.02 285))`,
+    borderColor: `oklch(0.6 0.1 ${hue} / 0.4)`,
+  };
+  const content = (<>
+    <div data-sheet-drag={sheet ? '' : undefined} className={`relative flex items-start gap-3 border-b px-4 pb-3 ${sheet ? 'touch-none pt-1' : 'pt-4'}`} style={{ borderColor: `oklch(0.5 0.08 ${hue} / 0.3)` }}>
+      <div className="min-w-0 flex-1">
+        <div className="text-[11px] uppercase tracking-widest text-muted-foreground">Group selection</div>
+        <h2 className="font-display text-2xl leading-tight" style={{ color: `oklch(0.95 0.04 ${hue})` }}>{count} nodes selected</h2>
+        <div className="mt-1.5 flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+          {selectedNodes.map((n) => (
+            <button
+              key={n.id}
+              onClick={() => onSelectOne(n.id)}
+              title="Click to inspect just this node"
+              className="max-w-[150px] truncate rounded-full border border-white/15 bg-black/30 px-2 py-0.5 text-[11px] text-foreground/85 hover:bg-white/10"
+            >
+              {n.name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <button onClick={onClose} className="sk-close rounded p-1 text-muted-foreground hover:bg-white/10" aria-label="Clear selection (Esc)"><X size={16} /></button>
+    </div>
+
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+      {editing && (
+        <Section title={`Edit all (${count})`}>
+          <div className="space-y-3">
+            {categories.length > 0 && (
+              <label className="block text-xs text-muted-foreground">Hue ({categories.length} categor{categories.length === 1 ? 'y' : 'ies'})
+                <input
+                  type="range" min={0} max={360} defaultValue={categories[0].hue ?? hue}
+                  data-testid="skills-group-hue"
+                  onPointerUp={(e) => void onUpdateMany({ hue: Number((e.target as HTMLInputElement).value) }, (n) => n.kind === 'category')}
+                  onKeyUp={(e) => void onUpdateMany({ hue: Number((e.target as HTMLInputElement).value) }, (n) => n.kind === 'category')}
+                  className="w-full" style={{ accentColor: accent }}
+                />
+              </label>
+            )}
+            {skills.length > 0 && (
+              <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground" title="Rust speed: 0.5 = motor skill that fades slowly, 1.5 = fragile knowledge">
+                <span>Rust speed ({skills.length} skill{skills.length === 1 ? '' : 's'})</span>
+                <select
+                  aria-label="Group rust speed"
+                  data-testid="skills-group-decay"
+                  value={sharedDecay}
+                  onChange={(e) => { if (e.target.value) void onUpdateMany({ decay: Number(e.target.value) }, (n) => n.kind !== 'milestone'); }}
+                  className="rounded border border-white/10 bg-black/30 px-1.5 py-1 text-foreground"
+                >
+                  {!sharedDecay && <option value="">Mixed…</option>}
+                  {[0.5, 0.6, 0.8, 1, 1.2, 1.5, 2].map((d) => <option key={d} value={d}>{d}×</option>)}
+                </select>
+              </label>
+            )}
+            <div className="border-t border-white/10 pt-3">
+              <button
+                onClick={onArchiveMany}
+                data-testid="archive-selected-skills"
+                className="tactile flex w-full items-center justify-center gap-1.5 rounded-md border border-red-400/50 bg-red-500/10 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20"
+              >
+                <Trash2 size={13} /> Archive {count} nodes
+              </button>
+            </div>
+          </div>
+        </Section>
+      )}
+    </div>
+  </>);
+
+  if (sheet) {
+    return (
+      <MapSheet label={`${count} nodes selected`} onClose={onClose} className="border border-b-0 text-sm"
+        style={{ ...frame, boxShadow: `0 -12px 40px -8px oklch(0.05 0.02 280), 0 0 30px -14px oklch(0.7 0.15 ${hue} / 0.5)` }}>
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="multi-skill-card">{content}</div>
+      </MapSheet>
+    );
+  }
+  return (
+    <motion.aside
+      key="multi-skill-card"
+      initial={{ x: 40, opacity: 0, rotate: 1.5 }} animate={{ x: 0, opacity: 1, rotate: 0 }} exit={{ x: 40, opacity: 0 }}
+      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+      className="absolute right-3 top-3 bottom-3 z-20 flex w-[360px] flex-col overflow-hidden rounded-xl border text-sm shadow-2xl"
+      style={{ ...frame, width: width ?? 360, top: 'max(12px, env(safe-area-inset-top, 0px))', bottom: 'calc(12px + var(--app-bottom-inset, env(safe-area-inset-bottom, 0px)))', boxShadow: `0 0 0 1px oklch(0.1 0.01 280), 0 20px 60px -10px oklch(0.05 0.02 280), 0 0 40px -12px oklch(0.7 0.15 ${hue} / 0.5)` }}
+      data-testid="multi-skill-card"
+    >
+      {content}
+    </motion.aside>
+  );
+}

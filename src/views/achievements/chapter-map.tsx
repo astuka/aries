@@ -30,14 +30,16 @@ export type MapProps = {
   positions: Record<string, Pos>;
   editable: boolean;
   tool: EditTool;
-  selectedId: string | null;
+  selectedIds: string[];
   linkFrom: string | null;
   burstId: string | null;
   focus: { id: string; n: number } | null;
   onOpen: (id: string) => void;
+  onSelectIds: (ids: string[]) => void;
+  onToggleSelect: (id: string) => void;
   /** Link / Unlink tools: a quest was clicked (first = A, second = B). */
   onLinkClick: (id: string) => void;
-  onMove: (id: string, pos: Pos) => void;
+  onMoveMany: (moves: Record<string, Pos>) => void;
   onLineClick: (line: Line) => void;
   onCreateAt: (pos: Pos) => void;
   /** Quest book is a bottom sheet: focus quests into the top part of the map instead of left of a side panel. */
@@ -56,12 +58,37 @@ export function ChapterMap(p: MapProps) {
   const vpRef = useRef(vp);
   vpRef.current = vp;
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [spacePan, setSpacePan] = useState(false);
+  const spaceRef = useRef(false);
+  const selectedSet = useMemo(() => new Set(p.selectedIds), [p.selectedIds]);
+  const singleSelectedId = p.selectedIds.length === 1 ? p.selectedIds[0] : null;
   const gesture = useRef<
     | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean; slop: number }
-    | { kind: 'tile'; id: string; sx: number; sy: number; ox: number; oy: number; vx: number; vy: number; moved: boolean; slop: number }
+    | { kind: 'marquee'; sx: number; sy: number; x0: number; y0: number; additive: boolean; base: string[]; moved: boolean; slop: number }
+    | { kind: 'tile'; id: string; dragIds: string[]; shift: boolean; sx: number; sy: number; vx: number; vy: number; moved: boolean; slop: number }
     | null
   >(null);
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable=true]')) return;
+      spaceRef.current = true;
+      setSpacePan(true);
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      spaceRef.current = false;
+      setSpacePan(false);
+    };
+    const blur = () => { spaceRef.current = false; setSpacePan(false); };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+  }, []);
 
   const setView = useCallback((v: VP) => { setVp(v); rememberVP(chapter.id, v); }, [chapter.id]);
 
@@ -70,7 +97,7 @@ export function ChapterMap(p: MapProps) {
     getView: () => vpRef.current,
     setView: (v) => { vpRef.current = v; setVp(v); rememberVP(chapter.id, v); },
     clampK,
-    onPinchStart: () => { gesture.current = null; setDrag(null); setHover(null); },
+    onPinchStart: () => { gesture.current = null; setDrag(null); setMarquee(null); setHover(null); },
     onDoubleTap: (x, y, t) => {
       const el = t as HTMLElement | null;
       if (el?.closest?.('[data-quest]') || el?.closest?.('[data-map-ui]')) return true; // tap already opened it
@@ -121,14 +148,14 @@ export function ChapterMap(p: MapProps) {
 
   // Bottom sheet covers the lower half: lift a newly opened quest into the visible top part.
   useEffect(() => {
-    if (!p.sheet || !p.selectedId) return;
-    const pos = positions[p.selectedId]; if (!pos) return;
+    if (!p.sheet || !singleSelectedId) return;
+    const pos = positions[singleSelectedId]; if (!pos) return;
     const v = vpRef.current; const sy = pos.y * CELL * v.k + v.y; const sx = pos.x * CELL * v.k + v.x;
     if (sy > size.h * 0.42 || sy < 30 || sx < 20 || sx > size.w - 20) {
       setView({ ...v, x: sx < 20 || sx > size.w - 20 ? size.w / 2 - pos.x * CELL * v.k : v.x, y: v.y - (sy - size.h * 0.28) });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.selectedId, p.sheet]);
+  }, [singleSelectedId, p.sheet]);
 
   // Wheel zoom around the cursor (native listener so preventDefault works).
   useEffect(() => {
@@ -153,19 +180,46 @@ export function ChapterMap(p: MapProps) {
     setView({ x: cx - ((cx - v.x) / v.k) * k, y: cy - ((cy - v.y) / v.k) * k, k });
   };
 
-  const toCell = (clientX: number, clientY: number): Pos => {
+  const toWorld = (clientX: number, clientY: number): Pos => {
     const r = box.current!.getBoundingClientRect();
     const v = vpRef.current;
-    return { x: Math.round((clientX - r.left - v.x) / v.k / CELL), y: Math.round((clientY - r.top - v.y) / v.k / CELL) };
+    return { x: (clientX - r.left - v.x) / v.k, y: (clientY - r.top - v.y) / v.k };
+  };
+  const toCell = (clientX: number, clientY: number): Pos => {
+    const w = toWorld(clientX, clientY);
+    return { x: Math.round(w.x / CELL), y: Math.round(w.y / CELL) };
   };
   toCellRef.current = toCell;
   const slopFor = (e: React.PointerEvent) => (e.pointerType === 'mouse' ? 4 : 9);
 
-  // ---- pointer handling: background pans, tiles click / drag (edit mode) ----
+  const idsInRect = (x1: number, y1: number, x2: number, y2: number): string[] => {
+    const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
+    const out: string[] = [];
+    for (const [id, pos] of Object.entries(positions)) {
+      const n = nodes[id];
+      if (!n) continue;
+      const half = SIZE_PX[defaultSize(n, model.prereqs[id]?.length ?? 0)] / 2;
+      const cx = pos.x * CELL, cy = pos.y * CELL;
+      if (cx + half >= minX && cx - half <= maxX && cy + half >= minY && cy - half <= maxY) out.push(id);
+    }
+    return out;
+  };
+
+  // ---- pointer handling: background pans (or marquee selects in edit move tool), tiles click / drag ----
   const onBgDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
     if (mg.busy()) return;
-    gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: vp.x, vy: vp.y, moved: false, slop: slopFor(e) };
+    const doMarquee = editable && tool === 'move' && e.button === 0 && e.pointerType === 'mouse' && !spaceRef.current;
+    if (doMarquee) {
+      const w = toWorld(e.clientX, e.clientY);
+      gesture.current = {
+        kind: 'marquee', sx: e.clientX, sy: e.clientY, x0: w.x, y0: w.y,
+        additive: e.shiftKey || e.ctrlKey || e.metaKey, base: [...p.selectedIds], moved: false, slop: slopFor(e),
+      };
+    } else {
+      gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: vp.x, vy: vp.y, moved: false, slop: slopFor(e) };
+    }
     try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   };
   const onTileDown = (e: React.PointerEvent, id: string) => {
@@ -173,42 +227,68 @@ export function ChapterMap(p: MapProps) {
     e.stopPropagation();
     setHover(null);
     if (mg.busy()) return;
-    const pos = positions[id];
-    gesture.current = { kind: 'tile', id, sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y, vx: vpRef.current.x, vy: vpRef.current.y, moved: false, slop: slopFor(e) };
+    const shift = e.shiftKey || e.ctrlKey || e.metaKey;
+    const dragIds = editable && tool === 'move' && !shift && selectedSet.has(id) && p.selectedIds.length > 1
+      ? p.selectedIds.filter((x) => Boolean(positions[x]))
+      : [id];
+    gesture.current = { kind: 'tile', id, dragIds, shift, sx: e.clientX, sy: e.clientY, vx: vpRef.current.x, vy: vpRef.current.y, moved: false, slop: slopFor(e) };
     try { box.current?.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   };
   const onMove = (e: React.PointerEvent) => {
     const g = gesture.current;
     if (!g) return;
-    if (mg.busy()) { gesture.current = null; setDrag(null); return; }
+    if (mg.busy()) { gesture.current = null; setDrag(null); setMarquee(null); return; }
     const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
     if (!g.moved && Math.hypot(dx, dy) < g.slop) return;
     g.moved = true;
+    if (g.kind === 'marquee') {
+      const w = toWorld(e.clientX, e.clientY);
+      setMarquee({ x1: g.x0, y1: g.y0, x2: w.x, y2: w.y });
+      const hits = idsInRect(g.x0, g.y0, w.x, w.y);
+      p.onSelectIds(g.additive ? [...new Set([...g.base, ...hits])] : hits);
+      return;
+    }
     // A drag that starts on a quest pans the map unless quests are movable right now (thumbs land on tiles a lot).
     if (g.kind === 'tile' && !(editable && tool === 'move')) { gesture.current = { kind: 'pan', sx: g.sx, sy: g.sy, vx: g.vx, vy: g.vy, moved: true, slop: g.slop }; setVp({ ...vpRef.current, x: g.vx + dx, y: g.vy + dy }); return; }
     if (g.kind === 'pan') setVp({ ...vpRef.current, x: g.vx + dx, y: g.vy + dy });
     else if (editable && tool === 'move') {
       setHover(null);
-      setDrag({ id: g.id, x: g.ox + dx / vpRef.current.k / CELL, y: g.oy + dy / vpRef.current.k / CELL });
+      setDrag({ ids: new Set(g.dragIds), dx: dx / vpRef.current.k / CELL, dy: dy / vpRef.current.k / CELL });
     }
   };
   const onUp = (e?: React.PointerEvent) => {
     const g = gesture.current;
     gesture.current = null;
     if (!g) return;
+    if (g.kind === 'marquee') {
+      setMarquee(null);
+      if (!g.moved && !g.additive) p.onSelectIds([]);
+      return;
+    }
     if (g.kind === 'pan') {
       if (g.moved) rememberVP(chapter.id, vpRef.current);
       else if (editable && tool === 'add' && e && !mg.busy()) p.onCreateAt(toCell(e.clientX, e.clientY));
+      else if (!g.moved && editable) p.onSelectIds([]);
       return;
     }
     if (g.moved && drag && editable && tool === 'move') {
-      p.onMove(g.id, { x: Math.round(drag.x), y: Math.round(drag.y) });
+      const dc = Math.round(drag.dx), dr = Math.round(drag.dy);
+      if (dc !== 0 || dr !== 0) {
+        const moves: Record<string, Pos> = {};
+        for (const id of drag.ids) {
+          const base = positions[id];
+          if (base) moves[id] = { x: Math.round(base.x + dc), y: Math.round(base.y + dr) };
+        }
+        if (Object.keys(moves).length) p.onMoveMany(moves);
+      }
       setDrag(null);
       return;
     }
     setDrag(null);
     if (!g.moved) {
-      if (editable && (tool === 'link' || tool === 'unlink')) p.onLinkClick(g.id); else p.onOpen(g.id);
+      if (editable && (tool === 'link' || tool === 'unlink')) p.onLinkClick(g.id);
+      else if (editable && g.shift) p.onToggleSelect(g.id);
+      else p.onOpen(g.id);
     }
   };
   const onDouble = (e: React.MouseEvent) => {
@@ -217,7 +297,10 @@ export function ChapterMap(p: MapProps) {
     p.onCreateAt(toCell(e.clientX, e.clientY));
   };
 
-  const posOf = (id: string): Pos => (drag?.id === id ? drag : positions[id]);
+  const posOf = (id: string): Pos => {
+    const base = positions[id];
+    return drag?.ids.has(id) ? { x: base.x + drag.dx, y: base.y + drag.dy } : base;
+  };
   const lines = useMemo(
     () => model.lines.filter((l) => positions[l.from] && positions[l.to]),
     [model.lines, positions],
@@ -267,15 +350,17 @@ export function ChapterMap(p: MapProps) {
           const size = defaultSize(n, pre);
           const px = SIZE_PX[size];
           const isHub = id === chapter.hubId || n.type === 'goal' || (chapter.hubId === null && n.type === 'skill');
-          const dragging = drag?.id === id;
+          const dragging = Boolean(drag?.ids.has(id));
+          const isSel = selectedSet.has(id);
           return (
             <div
               key={id}
               data-quest={id}
+              data-selected={isSel ? 'true' : undefined}
               className="absolute"
               style={{
                 left: pos.x * CELL - px / 2, top: pos.y * CELL - px / 2, width: px, height: px,
-                zIndex: dragging ? 20 : isHub ? 5 : 2,
+                zIndex: dragging ? 20 : isSel ? 12 : isHub ? 5 : 2,
                 cursor: editable ? (tool === 'move' ? 'move' : tool === 'add' ? 'pointer' : 'crosshair') : 'pointer',
                 transition: dragging ? 'none' : 'left 260ms cubic-bezier(.34,1.56,.64,1), top 260ms cubic-bezier(.34,1.56,.64,1)',
               }}
@@ -290,7 +375,7 @@ export function ChapterMap(p: MapProps) {
             >
               <QuestTileArt
                 node={n} state={model.state[id]} shape={defaultShape(n, pre)} size={size}
-                dragging={dragging} burst={p.burstId === id} selected={p.selectedId === id} linkSource={p.linkFrom === id}
+                dragging={dragging} burst={p.burstId === id} selected={isSel} linkSource={p.linkFrom === id}
               />
               {(showLabels || isHub) && (
                 <div
@@ -304,7 +389,7 @@ export function ChapterMap(p: MapProps) {
           );
         })}
   </>), // eslint-disable-next-line react-hooks/exhaustive-deps
-  [lines, ids.join('|'), positions, drag, nodes, model, chapter.hubId, editable, tool, p.selectedId, p.linkFrom, p.burstId, showLabels, lblScale, kq, p.fitFirst]);
+  [lines, ids.join('|'), positions, drag, nodes, model, chapter.hubId, editable, tool, selectedSet, p.linkFrom, p.burstId, showLabels, lblScale, kq, p.fitFirst]);
 
   const hoverNode = hover ? nodes[hover.id] : null;
   const grid = CELL * vp.k;
@@ -314,7 +399,13 @@ export function ChapterMap(p: MapProps) {
       ref={box}
       className="q-panel q-map relative h-full w-full touch-none select-none overflow-hidden rounded-xl"
       style={{
-        cursor: editable && tool === 'add' ? 'copy' : gesture.current?.kind === 'pan' ? 'grabbing' : 'grab',
+        cursor: editable && tool === 'add'
+          ? 'copy'
+          : gesture.current?.kind === 'pan'
+            ? 'grabbing'
+            : editable && tool === 'move' && !spacePan
+              ? 'crosshair'
+              : 'grab',
         backgroundImage: [
           'linear-gradient(hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
           'linear-gradient(90deg, hsl(var(--q-grid) / 0.05) 1px, transparent 1px)',
@@ -333,6 +424,20 @@ export function ChapterMap(p: MapProps) {
     >
       <div className="absolute left-0 top-0" style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.k})`, transformOrigin: '0 0' }}>
         {scene}
+        {marquee && (
+          <div
+            data-testid="marquee-box"
+            className="pointer-events-none absolute z-30 rounded-sm border-2 border-dashed"
+            style={{
+              left: Math.min(marquee.x1, marquee.x2),
+              top: Math.min(marquee.y1, marquee.y2),
+              width: Math.abs(marquee.x2 - marquee.x1),
+              height: Math.abs(marquee.y2 - marquee.y1),
+              borderColor: 'hsl(var(--view-accent))',
+              background: 'hsl(var(--view-accent) / 0.14)',
+            }}
+          />
+        )}
       </div>
 
       {hoverNode && hover && !drag && (

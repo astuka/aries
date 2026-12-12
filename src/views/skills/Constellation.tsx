@@ -17,13 +17,15 @@ type Props = {
   nodes: Record<string, ComputedNode>;
   links: SkillLink[];
   params: SkillParams;
-  selected: string | null;
+  selectedIds: string[];
   onSelect: (id: string | null) => void;
+  onSelectIds: (ids: string[]) => void;
+  onToggleSelect: (id: string) => void;
   editing: boolean;
   tool: Tool;
   connectFrom: string | null;
   onConnectPick: (id: string) => void;
-  onMove: (id: string, p: Pt) => void;
+  onMoveMany: (moves: Record<string, Pt>) => void;
   bursts: Burst[];
   core: { hours: number; days: number; levels: number };
   fitSignal: number;
@@ -79,8 +81,32 @@ export function Constellation(p: Props) {
   const reduce = useReducedMotion();
   const [view, setView] = useState<View>({ tx: 0, ty: 0, k: 0.6 });
   const [dragPos, setDragPos] = useState<Record<string, Pt>>({});
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [spacePan, setSpacePan] = useState(false);
+  const spaceRef = useRef(false);
   const [hover, setHover] = useState<string | null>(null);
-  const gesture = useRef<{ kind: 'pan' | 'node'; id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; slop: number; vx?: number; vy?: number } | null>(null);
+  const selectedSet = useMemo(() => new Set(p.selectedIds), [p.selectedIds]);
+  const singleSelected = p.selectedIds.length === 1 ? p.selectedIds[0] : null;
+  const gesture = useRef<
+    | { kind: 'pan'; sx: number; sy: number; ox: number; oy: number; moved: boolean; slop: number }
+    | { kind: 'marquee'; sx: number; sy: number; x0: number; y0: number; additive: boolean; base: string[]; moved: boolean; slop: number }
+    | { kind: 'node'; id: string; dragIds: string[]; origins: Record<string, Pt>; shift: boolean; sx: number; sy: number; moved: boolean; slop: number; vx: number; vy: number }
+    | null
+  >(null);
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return;
+      spaceRef.current = true; setSpacePan(true);
+    };
+    const up = (e: KeyboardEvent) => { if (e.code === 'Space') { spaceRef.current = false; setSpacePan(false); } };
+    const blur = () => { spaceRef.current = false; setSpacePan(false); };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+  }, []);
   const viewRef = useRef(view);
   viewRef.current = view;
   const topInset = p.topInset ?? 70;
@@ -89,7 +115,7 @@ export function Constellation(p: Props) {
     getView: () => ({ x: viewRef.current.tx, y: viewRef.current.ty, k: viewRef.current.k }),
     setView: (v) => setView({ tx: v.x, ty: v.y, k: v.k }),
     clampK: (k) => Math.min(2.5, Math.max(0.08, k)),
-    onPinchStart: () => { gesture.current = null; setDragPos({}); },
+    onPinchStart: () => { gesture.current = null; setDragPos({}); setMarquee(null); },
     onDoubleTap: (_x, _y, t) => !!(t as Element | null)?.closest?.('g[data-skill]'),
   });
 
@@ -118,8 +144,8 @@ export function Constellation(p: Props) {
 
   // Keep a newly selected node out from under the detail card.
   useEffect(() => {
-    const el = svgRef.current; if (!p.selected || !el || !pos[p.selected]) return;
-    const q = pos[p.selected]; const sx = q.x * view.k + view.tx; const sy = q.y * view.k + view.ty;
+    const el = svgRef.current; if (!singleSelected || !el || !pos[singleSelected]) return;
+    const q = pos[singleSelected]; const sx = q.x * view.k + view.tx; const sy = q.y * view.k + view.ty;
     if (p.sheet) {
       // Bottom sheet covers the lower half: lift the node into the visible top part.
       const limit = el.clientHeight * 0.42;
@@ -128,7 +154,7 @@ export function Constellation(p: Props) {
     }
     const limit = el.clientWidth - panelW - 120;
     if (sx > limit) setView((v) => ({ ...v, tx: v.tx - (sx - limit) - 40 }));
-  }, [p.selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [singleSelected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Wheel zoom around the cursor (non-passive so the page never scrolls).
   useEffect(() => {
@@ -152,36 +178,91 @@ export function Constellation(p: Props) {
     setView((v) => { const k = Math.min(2.5, Math.max(0.08, v.k * f)); return { k, tx: mx - ((mx - v.tx) / v.k) * k, ty: my - ((my - v.ty) / v.k) * k }; });
   };
 
+  const toWorld = (clientX: number, clientY: number): Pt => {
+    const r = svgRef.current!.getBoundingClientRect();
+    const v = viewRef.current;
+    return { x: (clientX - r.left - v.tx) / v.k, y: (clientY - r.top - v.ty) / v.k };
+  };
+
   // Finger presses wobble more than a mouse: a bigger slop keeps taps as taps and pans as pans.
   const slopFor = (e: RPointerEvent) => (e.pointerType === 'mouse' ? 4 : 9);
   const onBgDown = (e: RPointerEvent) => {
+    if (e.button !== 0 && e.button !== 1) return;
     if (mg.busy()) return;
     try { (e.target as Element).setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
-    gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view.tx, oy: view.ty, moved: false, slop: slopFor(e) };
+    const doMarquee = p.editing && p.tool === 'select' && e.button === 0 && e.pointerType === 'mouse' && !spaceRef.current;
+    if (doMarquee) {
+      const w = toWorld(e.clientX, e.clientY);
+      gesture.current = {
+        kind: 'marquee', sx: e.clientX, sy: e.clientY, x0: w.x, y0: w.y,
+        additive: e.shiftKey || e.ctrlKey || e.metaKey, base: [...p.selectedIds], moved: false, slop: slopFor(e),
+      };
+    } else {
+      gesture.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view.tx, oy: view.ty, moved: false, slop: slopFor(e) };
+    }
   };
   const onNodeDown = (e: RPointerEvent, id: string) => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     if (mg.busy()) return;
     try { (e.currentTarget as Element).setPointerCapture?.(e.pointerId); } catch { /* pointer already gone */ }
-    const q = pos[id];
-    gesture.current = { kind: 'node', id, sx: e.clientX, sy: e.clientY, ox: q.x, oy: q.y, moved: false, slop: slopFor(e), vx: viewRef.current.tx, vy: viewRef.current.ty };
+    const shift = e.shiftKey || e.ctrlKey || e.metaKey;
+    const dragIds = p.editing && p.tool === 'select' && !shift && selectedSet.has(id) && p.selectedIds.length > 1
+      ? p.selectedIds.filter((x) => Boolean(pos[x]))
+      : [id];
+    const origins: Record<string, Pt> = {};
+    for (const did of dragIds) if (pos[did]) origins[did] = { ...pos[did] };
+    gesture.current = { kind: 'node', id, dragIds, origins, shift, sx: e.clientX, sy: e.clientY, moved: false, slop: slopFor(e), vx: viewRef.current.tx, vy: viewRef.current.ty };
   };
   const onMove = (e: RPointerEvent) => {
     const g = gesture.current; if (!g) return;
-    if (mg.busy()) { gesture.current = null; setDragPos({}); return; }
+    if (mg.busy()) { gesture.current = null; setDragPos({}); setMarquee(null); return; }
     const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
     if (Math.abs(dx) + Math.abs(dy) > g.slop) g.moved = true;
     if (!g.moved) return;
+    if (g.kind === 'marquee') {
+      const w = toWorld(e.clientX, e.clientY);
+      setMarquee({ x1: g.x0, y1: g.y0, x2: w.x, y2: w.y });
+      const minX = Math.min(g.x0, w.x), maxX = Math.max(g.x0, w.x);
+      const minY = Math.min(g.y0, w.y), maxY = Math.max(g.y0, w.y);
+      const hits: string[] = [];
+      for (const n of Object.values(p.nodes)) {
+        const q = pos[n.id]; if (!q) continue;
+        const r = SIZE[n.kind];
+        if (q.x + r >= minX && q.x - r <= maxX && q.y + r >= minY && q.y - r <= maxY) hits.push(n.id);
+      }
+      p.onSelectIds(g.additive ? [...new Set([...g.base, ...hits])] : hits);
+      return;
+    }
     // Dragging a node that can't move (not editing / connect tool) pans the map instead.
-    if (g.kind === 'node' && (!p.editing || p.tool !== 'select')) { gesture.current = { kind: 'pan', sx: g.sx, sy: g.sy, ox: g.vx ?? view.tx, oy: g.vy ?? view.ty, moved: true, slop: g.slop }; return; }
+    if (g.kind === 'node' && (!p.editing || p.tool !== 'select')) { gesture.current = { kind: 'pan', sx: g.sx, sy: g.sy, ox: g.vx, oy: g.vy, moved: true, slop: g.slop }; return; }
     if (g.kind === 'pan') { setView((v) => ({ ...v, tx: g.ox + dx, ty: g.oy + dy })); return; }
-    setDragPos((d) => ({ ...d, [g.id!]: { x: g.ox + dx / view.k, y: g.oy + dy / view.k } }));
+    const ddx = dx / viewRef.current.k, ddy = dy / viewRef.current.k;
+    const next: Record<string, Pt> = {};
+    for (const did of g.dragIds) {
+      const o = g.origins[did];
+      if (o) next[did] = { x: o.x + ddx, y: o.y + ddy };
+    }
+    setDragPos(next);
   };
   const onUp = () => {
     const g = gesture.current; gesture.current = null; if (!g) return;
-    if (g.kind === 'pan') { if (!g.moved) p.onSelect(null); return; }
-    if (g.moved && p.editing && p.tool === 'select') { const q = dragPos[g.id!]; if (q) p.onMove(g.id!, { x: Math.round(q.x), y: Math.round(q.y) }); return; }
-    if (!g.moved) { if (p.editing && p.tool === 'connect') p.onConnectPick(g.id!); else p.onSelect(g.id!); }
+    if (g.kind === 'marquee') { setMarquee(null); if (!g.moved && !g.additive) p.onSelectIds([]); return; }
+    if (g.kind === 'pan') { if (!g.moved) p.onSelectIds([]); return; }
+    if (g.moved && p.editing && p.tool === 'select') {
+      const moves: Record<string, Pt> = {};
+      for (const did of g.dragIds) {
+        const q = dragPos[did];
+        if (q) moves[did] = { x: Math.round(q.x), y: Math.round(q.y) };
+      }
+      if (Object.keys(moves).length) p.onMoveMany(moves);
+      return;
+    }
+    if (!g.moved) {
+      if (p.editing && p.tool === 'connect') p.onConnectPick(g.id);
+      else if (p.editing && g.shift) p.onToggleSelect(g.id);
+      else p.onSelect(g.id);
+    }
   };
 
   const list = Object.values(p.nodes);
@@ -258,14 +339,15 @@ export function Constellation(p: Props) {
           {/* Nodes, milestones first so skills draw over chain ends */}
           {[...list].sort((a, b) => (a.kind === 'milestone' ? 0 : a.kind === 'skill' ? 1 : 2) - (b.kind === 'milestone' ? 0 : b.kind === 'skill' ? 1 : 2)).map((n) => {
             const q = pos[n.id]; if (!q) return null;
+            const isSel = selectedSet.has(n.id);
             return (
-              <g key={n.id} transform={`translate(${q.x},${q.y})`} data-skill={n.name}
+              <g key={n.id} transform={`translate(${q.x},${q.y})`} data-skill={n.name} data-skill-id={n.id} data-selected={isSel ? 'true' : undefined}
                 onPointerDown={(e) => onNodeDown(e, n.id)} onPointerEnter={(e) => { if (e.pointerType === 'mouse') setHover(n.id); }} onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
                 style={{ cursor: p.editing && p.tool === 'select' ? 'move' : 'pointer' }}>
                 {/* finger-sized hit area (>= 44px on screen, capped so neighbours stay tappable) */}
                 {p.lite && <circle r={Math.min(SIZE[n.kind] * 2.2, Math.max(SIZE[n.kind] + 8, 22 / kq))} fill="transparent" />}
-                <NodeShape n={n} icon={rootIcon(p.nodes, n)} ls={ls} params={p.params} selected={p.selected === n.id} hovered={hover === n.id} connecting={p.connectFrom === n.id}
-                  showLabel={n.kind === 'milestone' ? showMileLabels || hover === n.id || p.selected === n.id : n.kind === 'category' && p.narrow ? true : showLabels} reduce={!!reduce} lite={!!p.lite} />
+                <NodeShape n={n} icon={rootIcon(p.nodes, n)} ls={ls} params={p.params} selected={isSel} hovered={hover === n.id} connecting={p.connectFrom === n.id}
+                  showLabel={n.kind === 'milestone' ? showMileLabels || hover === n.id || isSel : n.kind === 'category' && p.narrow ? true : showLabels} reduce={!!reduce} lite={!!p.lite} />
               </g>
             );
           })}
@@ -305,14 +387,14 @@ export function Constellation(p: Props) {
             })}
           </AnimatePresence>
   </>), // eslint-disable-next-line react-hooks/exhaustive-deps
-  [edgeEls, pos, p.nodes, p.params, p.selected, p.connectFrom, p.editing, p.tool, p.lite, p.bursts, p.core, hover, ls, kq, showLabels, showMileLabels, reduce, stars]);
+  [edgeEls, pos, p.nodes, p.params, selectedSet, p.connectFrom, p.editing, p.tool, p.lite, p.bursts, p.core, hover, ls, kq, showLabels, showMileLabels, reduce, stars]);
 
   return (
     <div className="relative h-full w-full">
       <svg
         ref={svgRef}
         className="sk-map h-full w-full touch-none select-none"
-        style={{ cursor: gesture.current?.kind === 'pan' ? 'grabbing' : 'grab' }}
+        style={{ cursor: gesture.current?.kind === 'pan' ? 'grabbing' : p.editing && p.tool === 'select' && !spacePan ? 'crosshair' : 'grab' }}
         onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         role="application" aria-label="Skill tree constellation"
       >
@@ -343,6 +425,20 @@ export function Constellation(p: Props) {
         <rect width="100%" height="100%" fill="url(#sk-vignette)" onPointerDown={onBgDown} />
         <g transform={`translate(${view.tx},${view.ty}) scale(${view.k})`}>
           {scene}
+          {marquee && (
+            <rect
+              data-testid="marquee-box"
+              x={Math.min(marquee.x1, marquee.x2)}
+              y={Math.min(marquee.y1, marquee.y2)}
+              width={Math.abs(marquee.x2 - marquee.x1)}
+              height={Math.abs(marquee.y2 - marquee.y1)}
+              fill="hsl(var(--view-accent) / 0.14)"
+              stroke="hsl(var(--view-accent))"
+              strokeWidth={2 / view.k}
+              strokeDasharray={`${6 / view.k} ${4 / view.k}`}
+              pointerEvents="none"
+            />
+          )}
         </g>
       </svg>
 

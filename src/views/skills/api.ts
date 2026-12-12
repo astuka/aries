@@ -44,11 +44,63 @@ export async function updateTrack(id: string, patch: Partial<SkillTrack>) {
   check(await supabase.from('skill_tracks').update(patch).eq('id', id), 'update skill');
 }
 
+export async function updateTracks(patches: Array<{ id: string; patch: Partial<SkillTrack> }>) {
+  if (!patches.length) return;
+  await Promise.all(patches.map(({ id, patch }) => updateTrack(id, patch)));
+}
+
+export type ArchivedSkillBatch = {
+  ids: string[];
+  reparented: Array<{ id: string; prevParentId: string | null }>;
+};
+
 export async function archiveTrack(id: string) {
   // Children move up to the archived node's parent so nothing is orphaned off-screen.
   const row = check(await supabase.from('skill_tracks').select('parent_id').eq('id', id).single(), 'load skill') as { parent_id: string | null };
   check(await supabase.from('skill_tracks').update({ parent_id: row.parent_id }).eq('parent_id', id), 'reparent');
   check(await supabase.from('skill_tracks').update({ archived_at: new Date().toISOString() }).eq('id', id), 'archive skill');
+}
+
+export async function archiveTracks(ids: string[]): Promise<ArchivedSkillBatch> {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return { ids: [], reparented: [] };
+  const rows = check(
+    await supabase.from('skill_tracks').select('id,parent_id').is('archived_at', null),
+    'load skills',
+  ) as Array<{ id: string; parent_id: string | null }>;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const removing = new Set(unique.filter((id) => byId.has(id)));
+  if (!removing.size) return { ids: [], reparented: [] };
+
+  const survivingAncestor = (startParent: string | null): string | null => {
+    let cur = startParent;
+    let guard = 0;
+    while (cur && removing.has(cur) && guard++ < 40) cur = byId.get(cur)?.parent_id ?? null;
+    return cur;
+  };
+
+  const reparented: Array<{ id: string; prevParentId: string | null }> = [];
+  for (const r of rows) {
+    if (removing.has(r.id)) continue;
+    if (r.parent_id && removing.has(r.parent_id)) {
+      const nextParent = survivingAncestor(r.parent_id);
+      reparented.push({ id: r.id, prevParentId: r.parent_id });
+      check(await supabase.from('skill_tracks').update({ parent_id: nextParent }).eq('id', r.id), 'reparent');
+    }
+  }
+  const now = new Date().toISOString();
+  check(await supabase.from('skill_tracks').update({ archived_at: now }).in('id', [...removing]), 'archive skills');
+  return { ids: [...removing], reparented };
+}
+
+export async function restoreTracks(batch: ArchivedSkillBatch) {
+  if (!batch.ids.length) return;
+  check(await supabase.from('skill_tracks').update({ archived_at: null }).in('id', batch.ids), 'restore skills');
+  await Promise.all(
+    batch.reparented.map((r) =>
+      supabase.from('skill_tracks').update({ parent_id: r.prevParentId }).eq('id', r.id).then((res) => check(res, 'restore parent')),
+    ),
+  );
 }
 
 export async function addLink(a: string, b: string) {

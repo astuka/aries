@@ -44,6 +44,7 @@ export const Machine = memo(function Machine({
     <div
       data-machine={item.id}
       data-state={state}
+      data-selected={selected ? 'true' : undefined}
       className={cn('fx-machine', selected && 'is-selected', drag && 'is-dragging')}
       style={frameStyle(item, drag)}
       onPointerDown={e => onPointerDown(e, { id: item.id, part: 'body' })}
@@ -124,6 +125,7 @@ export const Lever = memo(function Lever({ item, state, build, selected, drag, o
       data-machine={item.id}
       data-state={state}
       data-lever="1"
+      data-selected={selected ? 'true' : undefined}
       className={cn('fx-machine', selected && 'is-selected', drag && 'is-dragging')}
       style={frameStyle(item, drag)}
       onPointerDown={e => onPointerDown(e, { id: item.id, part: 'body' })}

@@ -15,22 +15,27 @@ import type { SkillNode, SkillNodeStatus } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
   CELL_H, CELL_W, MACHINE_H, MACHINE_W, autoLayout, cellKey, computeStates, firstFreeCell, hasStoredLayout,
-  machineDamage, routeBelt, storedFloor, outPort, type Belt, type FloorItem,
+  machineDamage, machineLeft, machineTop, routeBelt, storedFloor, outPort, type Belt, type FloorItem,
 } from './layout';
 import { Lever, Machine, type PointerTarget } from './machine';
-import { BuildTray, Hud, Inspector, NextRoundButton, RunSheet, type SheetRow } from './panels';
+import { BuildTray, Hud, Inspector, MultiInspector, NextRoundButton, RunSheet, type SheetRow } from './panels';
 import './factory.css';
 
 type Viewport = { x: number; y: number; scale: number };
 type Gesture =
   | { kind: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }
-  | { kind: 'press'; id: string; sx: number; sy: number }
+  | { kind: 'marquee'; sx: number; sy: number; x0: number; y0: number; additive: boolean; base: string[]; moved: boolean }
+  | { kind: 'press'; id: string; shift: boolean; sx: number; sy: number }
   | { kind: 'press-out'; id: string; port: string; sx: number; sy: number }   // lever output: pull on release
   | { kind: 'press-belt'; from: string; to: string; port: string | null; sx: number; sy: number } // build: remove on release
   | { kind: 'pinch'; d0: number; mx: number; my: number; vp0: Viewport }       // two fingers: zoom + pan
   | { kind: 'idle' }                                                           // pinch ended, wait for all fingers up
-  | { kind: 'drag'; id: string; sx: number; sy: number }
+  | { kind: 'drag'; ids: string[]; anchorId: string; sx: number; sy: number }
   | { kind: 'belt'; from: string; port: string | null }
   | { kind: 'place'; place: 'routine' | 'lever'; id: string | null; label: string };
 
@@ -51,7 +56,8 @@ const newOutId = () => crypto.randomUUID().slice(0, 8);
 export function FactoryView() {
   const {
     nodes, edges, resetCount, isLoading, toggleNodeCheck, mutateNodes, pullLever, addNode,
-    leverParkedIds, potentialDamage, manualDailyReset, manualDailyResetNoDamage, archiveNode, restoreArchivedNode,
+    leverParkedIds, potentialDamage, manualDailyReset, manualDailyResetNoDamage,
+    archiveNode, restoreArchivedNode, archiveNodes, restoreArchivedNodes,
   } = useSkillTree();
   const { toast } = useToast();
   const { user, isLoading: userLoading } = useUser();
@@ -61,13 +67,36 @@ export function FactoryView() {
 
   const [build, setBuild] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const setSelected = useCallback((id: string | null) => setSelectedIds(id ? [id] : []), []);
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  }, []);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const [pendingArchiveIds, setPendingArchiveIds] = useState<string[] | null>(null);
   const [vp, setVp] = useState<Viewport>({ x: 60, y: 90, scale: 0.85 });
-  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
+  const [drag, setDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [beltDraft, setBeltDraft] = useState<{ from: string; port: string | null; x: number; y: number } | null>(null);
   const [ghost, setGhost] = useState<{ label: string; lever: boolean; x: number; y: number; touch?: boolean } | null>(null);
   const [panning, setPanning] = useState(false);
+  const [spacePan, setSpacePan] = useState(false);
+  const spaceRef = useRef(false);
   const [trayHot, setTrayHot] = useState(false); // a dragged machine is over the Build tray
+
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      if ((e.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable], [role=dialog], [role=alertdialog]')) return;
+      spaceRef.current = true; setSpacePan(true);
+    };
+    const up = (e: KeyboardEvent) => { if (e.code === 'Space') { spaceRef.current = false; setSpacePan(false); } };
+    const blur = () => { spaceRef.current = false; setSpacePan(false); };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+  }, []);
 
   const floorRef = useRef<HTMLDivElement>(null);
   const gestureRef = useRef<Gesture | null>(null);
@@ -284,6 +313,48 @@ export function FactoryView() {
     });
   }, [mutateNodes]);
 
+  const moveItems = useCallback((ids: string[], rawDc: number, rawDr: number) => {
+    if (ids.length === 0) return;
+    if (ids.length === 1) {
+      const it = itemById.get(ids[0]);
+      if (it) moveItem(it.id, Math.max(0, it.col + rawDc), Math.max(0, it.row + rawDr));
+      return;
+    }
+    const items = ids.map(id => itemById.get(id)).filter((x): x is FloorItem => Boolean(x));
+    if (!items.length) return;
+    const minC = Math.min(...items.map(i => i.col));
+    const minR = Math.min(...items.map(i => i.row));
+    const dc = Math.max(-minC, rawDc);
+    const dr = Math.max(-minR, rawDr);
+    if (dc === 0 && dr === 0) return;
+    const movingSet = new Set(items.map(i => i.id));
+    mutateNodes(ns => {
+      const out = { ...ns };
+      const targetCells = new Set<string>();
+      for (const it of items) {
+        if (!out[it.id]) continue;
+        const nc = it.col + dc, nr = it.row + dr;
+        out[it.id] = { ...out[it.id], factoryX: nc, factoryY: nr };
+        targetCells.add(cellKey(nc, nr));
+      }
+      // If any non-selected floor item sat on a destination cell, nudge it to the nearest free cell.
+      const taken = new Set(targetCells);
+      const displaced: SkillNode[] = [];
+      for (const n of Object.values(out)) {
+        if (movingSet.has(n.id) || !isOnFactory(n) || typeof n.factoryX !== 'number' || typeof n.factoryY !== 'number') continue;
+        const k = cellKey(n.factoryX, n.factoryY);
+        if (targetCells.has(k)) displaced.push(n);
+        else taken.add(k);
+      }
+      for (const d of displaced) {
+        const free = firstFreeCell(taken, { col: d.factoryX!, row: d.factoryY! });
+        taken.add(cellKey(free.col, free.row));
+        out[d.id] = { ...out[d.id], factoryX: free.col, factoryY: free.row };
+      }
+      return out;
+    });
+  }, [itemById, moveItem, mutateNodes]);
+
   const addBelt = useCallback((from: string, port: string | null, to: string) => {
     if (from === to) return;
     mutateNodes(ns => {
@@ -311,7 +382,21 @@ export function FactoryView() {
       return out;
     });
     setSelected(null);
-  }, [mutateNodes]);
+  }, [mutateNodes, setSelected]);
+
+  const unplaceMany = useCallback((ids: string[]) => {
+    const routineIds = ids.filter(id => nodes[id] && !isLever(nodes[id]));
+    if (!routineIds.length) return;
+    mutateNodes(ns => {
+      let out = { ...ns };
+      for (const id of routineIds) {
+        out = stripBeltsTo(out, id);
+        if (out[id]) out[id] = { ...out[id], onFactory: false, factoryX: null, factoryY: null, factoryOut: null };
+      }
+      return out;
+    });
+    setSelectedIds(prev => prev.filter(id => !routineIds.includes(id)));
+  }, [nodes, mutateNodes]);
 
   // Archive a routine outright (skill_tree_archive, same as Delete in Achievements), with Undo.
   const archive = useCallback(async (id: string) => {
@@ -336,7 +421,48 @@ export function FactoryView() {
       description: a.archiveId ? 'A copy is kept in the archive.' : 'Undo is available for a moment.',
       action: <ToastAction altText="Undo archive" onClick={undo}>Undo</ToastAction>,
     });
-  }, [nodes, archiveNode, restoreArchivedNode, toast]);
+  }, [nodes, archiveNode, restoreArchivedNode, toast, setSelected]);
+
+  const archiveMany = useCallback(async (ids: string[]) => {
+    const valid = ids.filter(id => Boolean(nodes[id]));
+    if (!valid.length) return;
+    const validSet = new Set(valid);
+    const incoming = Object.values(nodes).flatMap(n =>
+      (n.factoryOut ?? []).filter(b => validSet.has(b.to) && !validSet.has(n.id)).map(b => ({ from: n.id, belt: b })),
+    );
+    setSelectedIds([]);
+    const archived = await archiveNodes(valid);
+    if (!archived.length) return;
+    const undo = () => {
+      restoreArchivedNodes(archived, ns => {
+        const out = { ...ns };
+        for (const { from, belt } of incoming) {
+          const src = out[from];
+          if (!src || (src.factoryOut ?? []).some(b => b.to === belt.to && (b.port ?? null) === (belt.port ?? null))) continue;
+          out[from] = { ...src, factoryOut: [...(src.factoryOut ?? []), belt] };
+        }
+        return out;
+      });
+      setSelectedIds(archived.map(a => a.node.id));
+    };
+    toast({
+      title: archived.length === 1 ? `Archived “${archived[0].node.label}”` : `Archived ${archived.length} items`,
+      description: archived.some(a => a.archiveId) ? 'A copy is kept in the archive.' : 'Undo is available for a moment.',
+      action: <ToastAction altText="Undo archive" onClick={undo}>Undo</ToastAction>,
+    });
+  }, [nodes, archiveNodes, restoreArchivedNodes, toast]);
+
+  const setStatusMany = useCallback((ids: string[], status: SkillNodeStatus | null) => {
+    const routineIds = ids.filter(id => nodes[id] && !isLever(nodes[id]));
+    if (!routineIds.length) return;
+    mutateNodes(ns => {
+      const out = { ...ns };
+      for (const id of routineIds) {
+        if (out[id]) out[id] = { ...out[id], status };
+      }
+      return out;
+    });
+  }, [nodes, mutateNodes]);
 
   const deleteLever = useCallback((id: string) => {
     mutateNodes(ns => { const out = stripBeltsTo(ns, id); delete out[id]; return out; });
@@ -415,6 +541,7 @@ export function FactoryView() {
     const g = gestureRef.current;
     if (g?.kind === 'drag') setDrag(null);
     if (g?.kind === 'belt') setBeltDraft(null);
+    if (g?.kind === 'marquee') setMarquee(null);
   };
   const onFloorPointerDownCapture = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('[data-tray], [data-ui]')) return;
@@ -436,6 +563,15 @@ export function FactoryView() {
     if (e.button !== 0 && e.button !== 1) return;
     if ((e.target as HTMLElement).closest('[data-tray], [data-ui]')) return;
     if (multiTouch()) return;
+    const doMarquee = build && e.button === 0 && e.pointerType === 'mouse' && !spaceRef.current;
+    if (doMarquee) {
+      const w = toWorld(e.clientX, e.clientY);
+      gestureRef.current = {
+        kind: 'marquee', sx: e.clientX, sy: e.clientY, x0: w.x, y0: w.y,
+        additive: e.shiftKey || e.ctrlKey || e.metaKey, base: [...selectedIds], moved: false,
+      };
+      return;
+    }
     gestureRef.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: vp.x, vy: vp.y, moved: false };
     setPanning(true);
   };
@@ -456,7 +592,7 @@ export function FactoryView() {
       setBeltDraft({ from: t.id, port: t.port, x: w.x, y: w.y });
       return;
     }
-    gestureRef.current = { kind: 'press', id: t.id, sx: e.clientX, sy: e.clientY };
+    gestureRef.current = { kind: 'press', id: t.id, shift: e.shiftKey || e.ctrlKey || e.metaKey, sx: e.clientX, sy: e.clientY };
   }, [build, materialize, toWorld]);
 
   const onBeltPointerDown = useCallback((e: React.PointerEvent, b: Belt) => {
@@ -502,18 +638,36 @@ export function FactoryView() {
     } else if (g.kind === 'pan') {
       if (far(g.sx, g.sy)) g.moved = true;
       setVp(v => ({ ...v, x: g.vx + e.clientX - g.sx, y: g.vy + e.clientY - g.sy }));
+    } else if (g.kind === 'marquee') {
+      if (!g.moved && !far(g.sx, g.sy)) return;
+      g.moved = true;
+      const w = toWorld(e.clientX, e.clientY);
+      setMarquee({ x1: g.x0, y1: g.y0, x2: w.x, y2: w.y });
+      const minX = Math.min(g.x0, w.x), maxX = Math.max(g.x0, w.x);
+      const minY = Math.min(g.y0, w.y), maxY = Math.max(g.y0, w.y);
+      const hits = floor.items
+        .filter(it => {
+          const l = machineLeft(it.col), t = machineTop(it.row);
+          return l + MACHINE_W >= minX && l <= maxX && t + MACHINE_H >= minY && t <= maxY;
+        })
+        .map(it => it.id);
+      setSelectedIds(g.additive ? [...new Set([...g.base, ...hits])] : hits);
     } else if (g.kind === 'press') {
       if (far(g.sx, g.sy)) {
         if (build) {
           materialize();
-          gestureRef.current = { kind: 'drag', id: g.id, sx: g.sx, sy: g.sy };
+          const dragIds = !g.shift && selectedSet.has(g.id) && selectedIds.length > 1
+            ? selectedIds.filter(id => itemById.has(id))
+            : [g.id];
+          gestureRef.current = { kind: 'drag', ids: dragIds, anchorId: g.id, sx: g.sx, sy: g.sy };
         } else toPan(g.sx, g.sy);
       }
     } else if (g.kind === 'press-out' || g.kind === 'press-belt') {
       if (far(g.sx, g.sy)) toPan(g.sx, g.sy);
     } else if (g.kind === 'drag') {
-      setDrag({ id: g.id, dx: (e.clientX - g.sx) / vp.scale, dy: (e.clientY - g.sy) / vp.scale });
-      const hot = !isLever(nodes[g.id]) && overTray(e.clientX, e.clientY);
+      setDrag({ ids: new Set(g.ids), dx: (e.clientX - g.sx) / vp.scale, dy: (e.clientY - g.sy) / vp.scale });
+      const hasRoutine = g.ids.some(id => nodes[id] && !isLever(nodes[id]));
+      const hot = hasRoutine && overTray(e.clientX, e.clientY);
       setTrayHot(h => (h === hot ? h : hot));
     } else if (g.kind === 'belt') {
       const w = toWorld(e.clientX, e.clientY);
@@ -535,14 +689,19 @@ export function FactoryView() {
     setPanning(false);
     if (!g) return;
     const cancelled = e.type === 'pointercancel';
-    if (g.kind === 'pan') {
-      if (!g.moved && build && !cancelled) setSelected(null);
+    if (g.kind === 'marquee') {
+      setMarquee(null);
+      if (!g.moved && !g.additive && !cancelled) setSelectedIds([]);
+    } else if (g.kind === 'pan') {
+      if (!g.moved && build && !cancelled) setSelectedIds([]);
     } else if (g.kind === 'press') {
       if (cancelled) return;
       const it = itemById.get(g.id);
       if (!it) return;
-      if (build) setSelected(g.id);
-      else if (it.lever) {
+      if (build) {
+        if (g.shift) toggleSelected(g.id);
+        else setSelected(g.id);
+      } else if (it.lever) {
         const outs = it.node.leverOutputs ?? [];
         if (outs.length) {
           const i = outs.findIndex(o => o.id === it.node.leverChoice);
@@ -556,16 +715,19 @@ export function FactoryView() {
     } else if (g.kind === 'press-belt') {
       if (!cancelled) removeBelt(g.from, g.to, g.port);
     } else if (g.kind === 'drag') {
-      const it = itemById.get(g.id);
       setDrag(null);
       setTrayHot(false);
-      if (!it || cancelled) return;
+      if (cancelled) return;
       // dropped on the Parts list: back to "Routines off the floor"
-      if (!it.lever && overTray(e.clientX, e.clientY)) { unplace(g.id); return; }
+      if (overTray(e.clientX, e.clientY)) {
+        if (g.ids.length > 1) unplaceMany(g.ids);
+        else if (nodes[g.anchorId] && !isLever(nodes[g.anchorId])) unplace(g.anchorId);
+        return;
+      }
       const dc = Math.round((e.clientX - g.sx) / vp.scale / CELL_W);
       const dr = Math.round((e.clientY - g.sy) / vp.scale / CELL_H);
-      moveItem(g.id, Math.max(0, it.col + dc), Math.max(0, it.row + dr));
-      setSelected(g.id);
+      moveItems(g.ids, dc, dr);
+      if (g.ids.length === 1) setSelected(g.anchorId);
     } else if (g.kind === 'belt') {
       setBeltDraft(null);
       if (cancelled) return;
@@ -624,18 +786,21 @@ export function FactoryView() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.closest('input, textarea, [contenteditable], [role=dialog]') || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t.closest('input, textarea, [contenteditable], [role=dialog], [role=alertdialog]') || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'b') toggleBuild();
       else if (e.key === 'l') setSheetOpen(o => !o);
       else if (e.key === 'f') fitView();
-      else if (e.key === 'Escape') { if (selected) setSelected(null); else if (build) toggleBuild(); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && build && selected) {
-        if (isLever(nodes[selected])) deleteLever(selected); else unplace(selected);
+      else if (e.key === 'Escape') { if (selectedIds.length) setSelectedIds([]); else if (build) toggleBuild(); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && build && selectedIds.length) {
+        e.preventDefault();
+        if (selectedIds.length > 1) setPendingArchiveIds([...selectedIds]);
+        else if (isLever(nodes[selectedIds[0]])) deleteLever(selectedIds[0]);
+        else unplace(selectedIds[0]);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleBuild, fitView, selected, build, nodes, deleteLever, unplace]);
+  }, [toggleBuild, fitView, selectedIds, build, nodes, deleteLever, unplace]);
 
   // ------------------------------------------------------------------ render
   const bounds = useMemo(() => {
@@ -651,7 +816,12 @@ export function FactoryView() {
     return routeBelt(s, b.port, t);
   };
 
-  const selectedNode = selected ? nodes[selected] : null;
+  const selectedNodes = useMemo(
+    () => selectedIds.map(id => nodes[id]).filter((n): n is SkillNode => Boolean(n && itemById.has(n.id))),
+    [selectedIds, nodes, itemById],
+  );
+  const selectedNode = selectedNodes.length === 1 ? selectedNodes[0] : null;
+  const hasSelection = selectedNodes.length > 0;
   const health = userLoading ? null : user?.health ?? null;
   const leverCount = floor.items.filter(i => i.lever).length;
 
@@ -663,7 +833,7 @@ export function FactoryView() {
     return `M${a.x},${a.y} H${a.x + 30} V${beltDraft.y} H${beltDraft.x}`;
   })();
 
-  const sheetOverlay = build && selectedNode ? 'inspector' : sheetOpen ? 'list' : build ? 'tray' : null;
+  const sheetOverlay = build && hasSelection ? 'inspector' : sheetOpen ? 'list' : build ? 'tray' : null;
   const inspector = build && selectedNode ? (
     <Inspector
       node={selectedNode}
@@ -679,8 +849,18 @@ export function FactoryView() {
       onSetOutputs={outs => setOutputs(selectedNode.id, outs)}
       onRemoveBelt={(to, port) => removeBelt(selectedNode.id, to, port)}
     />
+  ) : build && selectedNodes.length > 1 ? (
+    <MultiInspector
+      nodes={selectedNodes}
+      compact={phone}
+      onSelectOne={id => setSelected(id)}
+      onClose={() => setSelectedIds([])}
+      onSetStatusAll={s => setStatusMany(selectedNodes.map(n => n.id), s)}
+      onUnplaceAll={() => unplaceMany(selectedNodes.map(n => n.id))}
+      onArchiveAll={() => setPendingArchiveIds(selectedNodes.map(n => n.id))}
+    />
   ) : null;
-  const runSheet = sheetOpen && !(build && selectedNode)
+  const runSheet = sheetOpen && !(build && hasSelection)
     ? <RunSheet rows={sheetRows} compact={phone} onToggle={toggleNodeCheck} onPull={pullLever} onClose={() => setSheetOpen(false)} />
     : null;
   const tray = build ? (
@@ -714,6 +894,7 @@ export function FactoryView() {
         style={{
           overflow: 'clip', // never scrollable, even by focus()/scrollIntoView on iOS
           backgroundPosition: `${vp.x}px ${vp.y}px`,
+          cursor: panning ? 'grabbing' : build && !coarse && !spacePan ? 'crosshair' : undefined,
           ['--tile-w' as string]: `${CELL_W * vp.scale}px`,
           ['--tile-h' as string]: `${CELL_H * vp.scale}px`,
         }}
@@ -735,10 +916,17 @@ export function FactoryView() {
             />
           )}
           {drag && (() => {
-            const it = itemFor(drag.id);
-            if (!it) return null;
-            const col = Math.max(0, it.col + Math.round(drag.dx / CELL_W)), row = Math.max(0, it.row + Math.round(drag.dy / CELL_H));
-            return <div className="pointer-events-none absolute rounded-xl border-2 border-dashed border-[hsl(var(--view-accent))] bg-[hsl(var(--view-accent)/0.1)]" style={{ left: col * CELL_W + 6, top: row * CELL_H + 6, width: CELL_W - 12, height: CELL_H - 12 }} />;
+            const draggedItems = [...drag.ids].map(id => itemFor(id)).filter((x): x is FloorItem => Boolean(x));
+            if (!draggedItems.length) return null;
+            const rawDc = Math.round(drag.dx / CELL_W), rawDr = Math.round(drag.dy / CELL_H);
+            const minC = Math.min(...draggedItems.map(i => i.col));
+            const minR = Math.min(...draggedItems.map(i => i.row));
+            const dc = draggedItems.length > 1 ? Math.max(-minC, rawDc) : rawDc;
+            const dr = draggedItems.length > 1 ? Math.max(-minR, rawDr) : rawDr;
+            return draggedItems.map(it => {
+              const col = Math.max(0, it.col + dc), row = Math.max(0, it.row + dr);
+              return <div key={it.id} className="pointer-events-none absolute rounded-xl border-2 border-dashed border-[hsl(var(--view-accent))] bg-[hsl(var(--view-accent)/0.1)]" style={{ left: col * CELL_W + 6, top: row * CELL_H + 6, width: CELL_W - 12, height: CELL_H - 12 }} />;
+            });
           })()}
 
           <svg className="absolute left-0 top-0 overflow-visible" width={bounds.w} height={bounds.h} style={{ pointerEvents: 'none' }}>
@@ -772,13 +960,27 @@ export function FactoryView() {
 
           {floor.items.map(it => {
             const common = {
-              item: it, state: machine.get(it.id)!, build, selected: selected === it.id,
-              drag: drag?.id === it.id ? { dx: drag.dx, dy: drag.dy } : null, onPointerDown: onItemPointerDown,
+              item: it, state: machine.get(it.id)!, build, selected: selectedSet.has(it.id),
+              drag: drag?.ids.has(it.id) ? { dx: drag.dx, dy: drag.dy } : null, onPointerDown: onItemPointerDown,
             };
             return it.lever
               ? <Lever key={it.id} {...common} />
               : <Machine key={it.id} {...common} damage={machineDamage(it.node, resetCount, leverParkedIds)} leverHint={leverHint.get(it.id)} />;
           })}
+          {marquee && (
+            <div
+              data-testid="marquee-box"
+              className="pointer-events-none absolute z-30 rounded-sm border-2 border-dashed"
+              style={{
+                left: Math.min(marquee.x1, marquee.x2),
+                top: Math.min(marquee.y1, marquee.y2),
+                width: Math.abs(marquee.x2 - marquee.x1),
+                height: Math.abs(marquee.y2 - marquee.y1),
+                borderColor: 'hsl(var(--view-accent))',
+                background: 'hsl(var(--view-accent) / 0.14)',
+              }}
+            />
+          )}
         </div>
 
         {!isLoading && floor.items.length === 0 && (
@@ -851,7 +1053,9 @@ export function FactoryView() {
 
           {build && !isLoading && floor.items.length > 0 && (
             <div className="pointer-events-none absolute left-1/2 z-10 hidden -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs text-stone-300 xl:block" style={{ bottom: 'calc(16px + var(--app-bottom-inset, 0px))' }} data-ui>
-              Build mode · drag machines to move · drag the orange dot to lay a belt · {coarse ? 'tap' : 'click'} a belt to remove · {coarse ? 'Run to finish' : 'Esc to finish'}
+              {coarse
+                ? 'Build mode · drag machines to move · drag the orange dot to lay a belt · tap a belt to remove · Run to finish'
+                : 'Build mode · drag empty floor to box-select · Shift/Ctrl-click to toggle · drag to move · Space+drag to pan · Esc to finish'}
             </div>
           )}
         </>
@@ -865,6 +1069,28 @@ export function FactoryView() {
           <span className="truncate">{ghost.lever ? 'Lever' : ghost.label}</span>
         </div>
       )}
+      <AlertDialog open={Boolean(pendingArchiveIds?.length)} onOpenChange={o => { if (!o) setPendingArchiveIds(null); }}>
+        <AlertDialogContent className="aries-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Archive {pendingArchiveIds?.length ?? 0} selected items?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The selected machines/levers and their belts will be removed from the floor ({(pendingArchiveIds ?? []).slice(0, 4).map(id => `“${nodes[id]?.label ?? '?'}”`).join(', ')}{(pendingArchiveIds?.length ?? 0) > 4 ? `, and ${(pendingArchiveIds?.length ?? 0) - 4} more` : ''}). A copy goes to the archive and you can undo right after.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep them</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="confirm-delete"
+              className="bg-red-700 text-white hover:bg-red-600"
+              onClick={() => {
+                const ids = pendingArchiveIds ?? [];
+                setPendingArchiveIds(null);
+                void archiveMany(ids);
+              }}
+            >Archive</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

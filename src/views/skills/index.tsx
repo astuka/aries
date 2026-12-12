@@ -4,11 +4,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion } from 'motion/react';
 import { Pencil, Settings2, List, Sparkles, Link2, MousePointer2, Plus, HelpCircle, Hexagon } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { ToastAction } from '@/components/ui/toast';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { currentParam } from '@/lib/app-nav';
 import { INTENSITY_LABELS, computeTree, mergeParams, overall, nodeColour, sharpnessLabel, fmtAgo, type ComputedNode, type SkillEvent, type SkillParams, type SkillTrack } from '@/lib/skills';
 import * as api from './api';
 import { Constellation, type Burst } from './Constellation';
-import { DetailCard } from './DetailCard';
+import { DetailCard, MultiDetailCard } from './DetailCard';
 import { SettingsPanel } from './SettingsPanel';
 import { plantStarter } from './starter';
 import { bottomCalc, useFormFactor } from './mobile';
@@ -57,7 +62,11 @@ export function SkillTreeView() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
-  const [selected, setSelected] = useState<string | null>(() => currentParam('skill'));
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => {
+    const initial = currentParam('skill');
+    return initial ? [initial] : [];
+  });
+  const [pendingArchive, setPendingArchive] = useState<ComputedNode[] | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [tool, setTool] = useState<'select' | 'connect'>('select');
@@ -89,7 +98,12 @@ export function SkillTreeView() {
   const params = useMemo(() => mergeParams(data?.params), [data?.params]);
   const nodes = useMemo(() => (data ? computeTree(data.tracks, data.events, { params, now }) : {}), [data, params, now]);
   const core = useMemo(() => { const o = overall(nodes, params); return { hours: o.hours, days: o.practiceDays, levels: o.levelSum }; }, [nodes, params]);
-  const sel = selected ? nodes[selected] : undefined;
+  const selectedNodes = useMemo(
+    () => selectedIds.map((id) => nodes[id]).filter((n): n is ComputedNode => Boolean(n)),
+    [selectedIds, nodes],
+  );
+  const sel = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
+  const hasPanel = selectedNodes.length > 0;
   const timer = useSkillTimer();
   const [longStop, setLongStop] = useState<{ t: SkillTimer; minutes: number } | null>(null);
 
@@ -139,27 +153,68 @@ export function SkillTreeView() {
   }, [toast]);
 
   const select = useCallback((id: string | null) => {
-    setSelected(id);
+    setSelectedIds(id ? [id] : []);
     const url = new URL(window.location.href);
     if (id) url.searchParams.set('skill', id); else url.searchParams.delete('skill');
     window.history.replaceState(null, '', url);
   }, []);
+  const selectIds = useCallback((ids: string[]) => {
+    setSelectedIds(ids);
+    const url = new URL(window.location.href);
+    if (ids.length === 1) url.searchParams.set('skill', ids[0]); else url.searchParams.delete('skill');
+    window.history.replaceState(null, '', url);
+  }, []);
+  const toggleSelect = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      const url = new URL(window.location.href);
+      if (next.length === 1) url.searchParams.set('skill', next[0]); else url.searchParams.delete('skill');
+      window.history.replaceState(null, '', url);
+      return next;
+    });
+  }, []);
   const focus = (id: string) => { select(id); setFocusId(null); requestAnimationFrame(() => setFocusId(id)); };
 
-  // Keyboard: Esc closes, E edit, F fit, L ledger, ? legend.
+  // Keyboard: Esc closes, E edit, F fit, L ledger, ? legend, Del/Backspace archives selected in edit mode.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable]')) return;
+      if ((e.target as HTMLElement)?.closest?.('input,textarea,select,[contenteditable],[role=alertdialog]')) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') { if (settings) setSettings(false); else if (connectFrom) setConnectFrom(null); else select(null); }
       else if (e.key === 'e') setEditing((v) => !v);
       else if (e.key === 'f') setFitSignal((n) => n + 1);
       else if (e.key === 'l') setMode((m) => (m === 'map' ? 'list' : 'map'));
       else if (e.key === '?') setLegend((v) => !v);
+      else if (editing && (e.key === 'Delete' || e.key === 'Backspace') && selectedNodes.length > 0) {
+        e.preventDefault();
+        setPendingArchive(selectedNodes);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [settings, connectFrom, select]);
+  }, [settings, connectFrom, select, editing, selectedNodes]);
+  useEffect(() => { if (!editing) setSelectedIds((ids) => (ids.length > 1 ? ids.slice(0, 1) : ids)); }, [editing]);
+
+  const confirmArchiveMany = useCallback(async () => {
+    const list = pendingArchive;
+    setPendingArchive(null);
+    if (!list?.length) return;
+    selectIds([]);
+    let batch: api.ArchivedSkillBatch | null = null;
+    await mutate(null, async () => { batch = await api.archiveTracks(list.map((n) => n.id)); });
+    if (batch && (batch as api.ArchivedSkillBatch).ids.length) {
+      const savedBatch = batch as api.ArchivedSkillBatch;
+      toast({
+        title: savedBatch.ids.length === 1 ? `Archived “${list[0].name}”` : `Archived ${savedBatch.ids.length} skills`,
+        description: 'Events are kept; children moved up a level.',
+        action: (
+          <ToastAction altText="Undo archive" onClick={() => void mutate(null, async () => { await api.restoreTracks(savedBatch); selectIds(savedBatch.ids); })}>
+            Undo
+          </ToastAction>
+        ),
+      });
+    }
+  }, [pendingArchive, selectIds, mutate, toast]);
 
   const onConnectPick = async (id: string) => {
     if (!connectFrom) { setConnectFrom(id); return; }
@@ -188,9 +243,9 @@ export function SkillTreeView() {
     <div data-view="skills" className="relative h-full w-full overflow-hidden" style={{ background: 'oklch(0.1 0.02 285)' }}>
       <style>{CSS}</style>
       {mode === 'map' && data && !empty && (
-        <Constellation nodes={nodes} links={data.links} params={params} selected={selected} onSelect={select}
+        <Constellation nodes={nodes} links={data.links} params={params} selectedIds={selectedIds} onSelect={select} onSelectIds={selectIds} onToggleSelect={toggleSelect}
           editing={editing} tool={tool} connectFrom={connectFrom} onConnectPick={onConnectPick}
-          onMove={(id, pt) => void mutate(null, () => api.updateTrack(id, { x: pt.x, y: pt.y }))}
+          onMoveMany={(moves) => void mutate(null, () => api.updateTracks(Object.entries(moves).map(([id, pt]) => ({ id, patch: { x: pt.x, y: pt.y } }))))}
           bursts={bursts} core={core} fitSignal={fitSignal} focusId={focusId}
           sheet={ff.sheet} narrow={ff.narrow} lite={ff.coarse || ff.narrow} topInset={topInset} panelWidth={panelWidth + 12} />
       )}
@@ -207,9 +262,9 @@ export function SkillTreeView() {
           </h1>
           <div className="text-xs text-muted-foreground">{lit} skills lit · {achieved} milestones</div>
         </div>
-        <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-1 rounded-lg border border-white/10 bg-black/40 p-1" style={{ marginRight: sel && mode === 'map' && !ff.sheet ? panelWidth + 12 : 0, transition: 'margin 200ms' }}>
+        <div className="pointer-events-auto ml-auto flex flex-wrap items-center justify-end gap-1 rounded-lg border border-white/10 bg-black/40 p-1" style={{ marginRight: hasPanel && mode === 'map' && !ff.sheet ? panelWidth + 12 : 0, transition: 'margin 200ms' }}>
           <Btn on={mode === 'list'} onClick={() => setMode((m) => (m === 'map' ? 'list' : 'map'))} title="Ledger list (L)"><List size={16} /><span>Ledger</span></Btn>
-          <Btn on={editing} onClick={() => { setEditing((v) => !v); setTool('select'); setConnectFrom(null); }} title="Edit mode (E): drag nodes, connect, add"><Pencil size={16} /><span className="sk-btn-label">Edit</span></Btn>
+          <Btn on={editing} onClick={() => { setEditing((v) => !v); setTool('select'); setConnectFrom(null); }} title="Edit mode (E): drag nodes, connect, add" testId="skills-edit-toggle"><Pencil size={16} /><span className="sk-btn-label">Edit</span></Btn>
           {editing && <>
             <Btn on={tool === 'select'} onClick={() => { setTool('select'); setConnectFrom(null); }} title="Move nodes"><MousePointer2 size={16} /></Btn>
             <Btn on={tool === 'connect'} onClick={() => setTool('connect')} title="Connect two nodes (click again to disconnect)"><Link2 size={16} /></Btn>
@@ -232,13 +287,13 @@ export function SkillTreeView() {
 
       {editing && mode === 'map' && (
         <div className={`pointer-events-none absolute z-10 rounded-full border border-white/10 bg-black/50 px-3 py-1 text-xs text-muted-foreground ${ff.narrow ? 'left-3 right-3 text-center' : 'left-1/2 -translate-x-1/2'}`} style={{ top: (ff.narrow ? topInset : 64) + (timer && sel?.id !== timer.skillId ? 54 : 0) }}>
-          {tool === 'connect' ? (connectFrom ? `Connecting from ${nodes[connectFrom]?.name}: ${ff.coarse ? 'tap' : 'pick'} a second node` : `${ff.coarse ? 'Tap' : 'Pick'} two nodes to connect or disconnect`) : ff.coarse ? 'Drag nodes with a finger · drag empty space to pan · tap a node to edit it' : 'Drag nodes to arrange · select a node to rename, add sub-skills or archive'}
+          {tool === 'connect' ? (connectFrom ? `Connecting from ${nodes[connectFrom]?.name}: ${ff.coarse ? 'tap' : 'pick'} a second node` : `${ff.coarse ? 'Tap' : 'Pick'} two nodes to connect or disconnect`) : ff.coarse ? 'Drag nodes with a finger · drag empty space to pan · tap a node to edit it' : 'Drag empty space to box-select · Shift/Ctrl-click to toggle · drag to move · Space+drag to pan'}
         </div>
       )}
 
       {legend && mode === 'map' && !empty && (
         <div className="absolute left-16 z-10 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-white/10 bg-black/45 px-3 py-2 text-[11px] text-muted-foreground"
-          style={{ bottom: bottomCalc(16), right: ff.narrow ? 8 : sel && !ff.sheet ? panelWidth + 24 : undefined, left: ff.coarse ? 72 : undefined }} onClick={() => ff.narrow && setLegend(false)}>
+          style={{ bottom: bottomCalc(16), right: ff.narrow ? 8 : hasPanel && !ff.sheet ? panelWidth + 24 : undefined, left: ff.coarse ? 72 : undefined }} onClick={() => ff.narrow && setLegend(false)}>
           <Legend swatch={<span className="flex gap-0.5">{[25, 60, 145, 200, 290].map((h) => <i key={h} className="h-3 w-2 rounded-sm" style={{ background: `oklch(0.7 0.14 ${h})` }} />)}</span>} label="Hue = discipline" />
           <Legend swatch={<span className="flex gap-0.5">{[0.42, 0.55, 0.68, 0.8, 0.9].map((l) => <i key={l} className="h-3 w-2 rounded-sm" style={{ background: `oklch(${l} 0.14 290)` }} />)}</span>} label="Brightness = level" />
           <Legend swatch={<span className="flex gap-0.5">{[0.19, 0.14, 0.09, 0.04].map((c) => <i key={c} className="h-3 w-2 rounded-sm" style={{ background: `oklch(0.7 ${c} 290)` }} />)}</span>} label="Colour fades = rust" />
@@ -286,17 +341,48 @@ export function SkillTreeView() {
             onTimerStop={stopTimer} onTimerCancel={cancelTimer}
           />
         )}
+        {selectedNodes.length > 1 && mode === 'map' && data && (
+          <MultiDetailCard
+            selectedNodes={selectedNodes}
+            editing={editing}
+            sheet={ff.sheet}
+            width={panelWidth}
+            onClose={() => selectIds([])}
+            onSelectOne={(id) => focus(id)}
+            onUpdateMany={(patch, filter) => {
+              const targets = filter ? selectedNodes.filter(filter) : selectedNodes;
+              return mutate(null, () => api.updateTracks(targets.map((n) => ({ id: n.id, patch: patch as Partial<SkillTrack> }))));
+            }}
+            onArchiveMany={() => setPendingArchive(selectedNodes)}
+          />
+        )}
       </AnimatePresence>
       <AnimatePresence>
         {settings && <SettingsPanel sheet={ff.sheet} params={params} onClose={() => setSettings(false)} onSave={(p) => mutate(null, () => api.saveParams(p))} />}
       </AnimatePresence>
+      <AlertDialog open={Boolean(pendingArchive?.length)} onOpenChange={(o) => { if (!o) setPendingArchive(null); }}>
+        <AlertDialogContent className="aries-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {pendingArchive && pendingArchive.length > 1 ? `Archive ${pendingArchive.length} skill nodes?` : `Archive “${pendingArchive?.[0]?.name}”?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Events are kept; any surviving children move up a level ({(pendingArchive ?? []).slice(0, 4).map((n) => `“${n.name}”`).join(', ')}{(pendingArchive?.length ?? 0) > 4 ? `, and ${(pendingArchive?.length ?? 0) - 4} more` : ''}). You can undo right after.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep them</AlertDialogCancel>
+            <AlertDialogAction data-testid="confirm-delete" className="bg-red-700 text-white hover:bg-red-600" onClick={() => void confirmArchiveMany()}>Archive</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
 
-function Btn({ on, onClick, title, children }: { on?: boolean; onClick: () => void; title: string; children: React.ReactNode }) {
+function Btn({ on, onClick, title, children, testId }: { on?: boolean; onClick: () => void; title: string; children: React.ReactNode; testId?: string }) {
   return (
-    <button onClick={onClick} title={title} aria-pressed={on}
+    <button onClick={onClick} title={title} aria-pressed={on} data-testid={testId}
       className={`sk-btn tactile flex h-8 items-center gap-1.5 rounded-md px-2 text-xs ${on ? 'bg-view-accent text-[oklch(0.15_0.02_285)]' : 'text-foreground/80 hover:bg-white/10'}`}>
       {children}
     </button>

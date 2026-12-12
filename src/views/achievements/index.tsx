@@ -16,7 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { ToastAction } from '@/components/ui/toast';
 import { useQuestOps } from './use-quest-ops';
 import { ChapterMap, type EditTool } from './chapter-map';
-import { QuestBook } from './quest-book';
+import { MultiQuestBook, QuestBook } from './quest-book';
 import { QuestIcon } from './icons';
 import { QuestTileArt } from './quest-tile';
 import {
@@ -54,8 +54,12 @@ export function AchievementsView() {
   const [tool, setToolRaw] = useState<EditTool>('move');
   const [addType, setAddType] = useState<AddType>('task');
   const [addShape, setAddShape] = useState<Shape | 'auto'>('auto');
-  const [pendingDelete, setPendingDelete] = useState<SkillNode | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<SkillNode[] | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const setSelected = useCallback((id: string | null) => setSelectedIds(id ? [id] : []), []);
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }, []);
   const [linkFrom, setLinkFrom] = useState<string | null>(null);
   const [burst, setBurst] = useState<string | null>(null);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -187,9 +191,14 @@ export function AchievementsView() {
     api.updateNodes(requiresPatch(nodes, prereq, dependent));
   }, [api, nodes]);
 
-  const onMove = useCallback((id: string, pos: Pos) => {
-    if (chapter.id === ALL_ID) api.updateNodes([...freezeAll(), { id, data: allToStar(pos) }]);
-    else api.updateNodes(bake(positions, { [id]: pos }));
+  const onMoveMany = useCallback((moves: Record<string, Pos>) => {
+    const entries = Object.entries(moves);
+    if (!entries.length) return;
+    if (chapter.id === ALL_ID) {
+      api.updateNodes([...freezeAll(), ...entries.map(([id, pos]) => ({ id, data: allToStar(pos) }))]);
+    } else {
+      api.updateNodes(bake(positions, moves));
+    }
   }, [api, bake, positions, chapter.id, freezeAll, allToStar]);
 
   const createAt = useCallback((pos: Pos, override?: AddType) => {
@@ -244,34 +253,72 @@ export function AchievementsView() {
   }, [addType, addShape, nodes, model.goalId, chapter, api, bake, positions, run, toast, allToStar, freezeAll]);
 
   const confirmDelete = useCallback(async () => {
-    const n = pendingDelete;
+    const list = pendingDelete;
     setPendingDelete(null);
-    if (!n) return;
-    setSelected(null);
-    const a = await api.archiveNode(n.id);
-    if (!a) return;
+    if (!list || list.length === 0) return;
+    setSelectedIds([]);
+    const archived = await api.archiveNodes(list.map((n) => n.id));
+    if (!archived.length) return;
+    const title = archived.length === 1 ? `Deleted “${archived[0].node.label}”` : `Deleted ${archived.length} quests`;
     toast({
-      title: `Deleted “${n.label}”`,
-      description: a.archiveId ? 'A copy is kept in the archive.' : 'Undo is available for a moment.',
-      action: <ToastAction altText="Undo delete" onClick={() => { api.restoreArchivedNode(a); setSelected(n.id); }}>Undo</ToastAction>,
+      title,
+      description: archived.some((a) => a.archiveId) ? 'A copy is kept in the archive.' : 'Undo is available for a moment.',
+      action: <ToastAction altText="Undo delete" onClick={() => { api.restoreArchivedNodes(archived); setSelectedIds(archived.map((a) => a.node.id)); }}>Undo</ToastAction>,
     });
   }, [pendingDelete, api, toast]);
 
-  const toFactory = useCallback((n: SkillNode) => {
+  const toFactoryMany = useCallback((list: SkillNode[]) => {
+    const routines = list.filter((n) => n.type === 'routine');
+    if (!routines.length) return;
     api.mutateNodes((ns) => {
-      const me = ns[n.id];
-      if (!me) return ns;
-      const taken = new Set(Object.values(ns).filter(isOnFloor).map((x) => `${x.factoryX},${x.factoryY}`));
-      const cell = firstFreeCell(taken, { col: 0, row: 0 });
-      return { ...ns, [n.id]: { ...me, onFactory: true, factoryX: cell.col, factoryY: cell.row, factoryOut: [] } };
+      const out = { ...ns };
+      const taken = new Set(Object.values(out).filter(isOnFloor).map((x) => `${x.factoryX},${x.factoryY}`));
+      for (const n of routines) {
+        const me = out[n.id];
+        if (!me) continue;
+        const cell = firstFreeCell(taken, { col: 0, row: 0 });
+        taken.add(`${cell.col},${cell.row}`);
+        out[n.id] = { ...me, onFactory: true, factoryX: cell.col, factoryY: cell.row, factoryOut: [] };
+      }
+      return out;
     });
-    setSelected(null);
+    setSelectedIds([]);
     toast({
       title: 'On the Factory floor',
-      description: `“${n.label}” is a machine now (status and streak unchanged).`,
+      description: routines.length === 1
+        ? `“${routines[0].label}” is a machine now (status and streak unchanged).`
+        : `${routines.length} routines are machines now (status and streaks unchanged).`,
       action: <ToastAction altText="Open the Factory" onClick={() => navigate('factory')}>Open</ToastAction>,
     });
   }, [api, toast]);
+
+  const doStatusMany = useCallback((list: SkillNode[], s: SkillNodeStatus | null) => {
+    if (!list.length) return;
+    if (s === null && list.some((n) => n.type === 'task')) {
+      toast({ title: 'Quests are active', description: 'No status: tasks now take reset damage while unchecked.' });
+    }
+    api.mutateNodes((ns) => {
+      const out = { ...ns };
+      for (const item of list) {
+        const cur = out[item.id];
+        if (!cur) continue;
+        if (s === 'complete') {
+          out[item.id] = cur.type === 'routine' || cur.type === 'habit'
+            ? { ...cur, checked: true }
+            : { ...cur, checked: true, status: 'complete' };
+        } else {
+          out[item.id] = { ...cur, checked: false, status: s };
+        }
+      }
+      return out;
+    });
+  }, [api, toast]);
+
+  const onUpdateMany = useCallback((list: SkillNode[], patch: Partial<SkillNode>, filter?: (n: SkillNode) => boolean) => {
+    const targets = filter ? list.filter(filter) : list;
+    if (!targets.length) return;
+    api.updateNodes(targets.map((n) => ({ id: n.id, data: patch })));
+  }, [api]);
 
   const addQuestNearCentre = useCallback(() => {
     // first free cell spiralling out from the hub
@@ -290,13 +337,16 @@ export function AchievementsView() {
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest('input,textarea,select,[contenteditable=true],[role=alertdialog]') || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape') { if (linkFrom) setLinkFrom(null); else setSelected(null); }
+      if (e.key === 'Escape') { if (linkFrom) setLinkFrom(null); else setSelectedIds([]); }
       else if (e.key === 'e') setEdit((v) => !v);
       else if (edit && (e.key === 'v' || e.key === 'm')) setTool('move');
       else if (edit && e.key === 'c') setTool('link');
       else if (edit && e.key === 'u') setTool('unlink');
       else if (edit && e.key === 'a') setTool('add');
-      else if (edit && (e.key === 'Delete' || e.key === 'Backspace') && selected && nodes[selected] && nodes[selected].type !== 'goal') { e.preventDefault(); setPendingDelete(nodes[selected]); }
+      else if (edit && (e.key === 'Delete' || e.key === 'Backspace')) {
+        const deletable = selectedIds.map((id) => nodes[id]).filter((n): n is SkillNode => Boolean(n && n.type !== 'goal'));
+        if (deletable.length) { e.preventDefault(); setPendingDelete(deletable); }
+      }
       else if (e.key === 'l') setMode((m) => (m === 'map' ? 'list' : 'map'));
       else if (e.key === '[' || e.key === ']') {
         const i = model.chapters.findIndex((c) => c.id === chapter.id);
@@ -306,15 +356,19 @@ export function AchievementsView() {
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [linkFrom, model.chapters, chapter.id, edit, selected, nodes, setTool]);
-  useEffect(() => { if (!edit) setLinkFrom(null); }, [edit]);
+  }, [linkFrom, model.chapters, chapter.id, edit, selectedIds, nodes, setTool]);
+  useEffect(() => { if (!edit) { setLinkFrom(null); setSelectedIds((ids) => (ids.length > 1 ? ids.slice(0, 1) : ids)); } }, [edit]);
 
-  const sel = selected ? nodes[selected] : null;
+  const selectedNodes = useMemo(
+    () => selectedIds.map((id) => nodes[id]).filter((n): n is SkillNode => Boolean(n)),
+    [selectedIds, nodes],
+  );
+  const sel = selectedNodes.length === 1 ? selectedNodes[0] : null;
   const total = progressOf(model.chapters[0], nodes);
   const visibleChapters = model.chapters.filter((c) => c.id === ALL_ID || edit || c.id === chapter.id || progressOf(c, nodes).total > 0);
   const tap = ff.coarse ? 'Tap' : 'Click';
 
-  const book = sel && (
+  const book = sel ? (
     <QuestBook
       key={sel.id}
       node={sel} nodes={nodes} model={model} chapters={model.chapters} editMode={edit} sheet={ff.sheet}
@@ -326,10 +380,27 @@ export function AchievementsView() {
       onReopen={() => (sel.type === 'routine' || sel.type === 'habit' ? uncheck(sel) : setStatus(sel, 'in_progress'))}
       onUnlink={(other) => onUnlink(sel.id, other)}
       onFlip={onFlip}
-      onDelete={sel.type === 'goal' ? undefined : () => setPendingDelete(sel)}
-      onToFactory={sel.type === 'routine' ? () => toFactory(sel) : undefined}
+      onDelete={sel.type === 'goal' ? undefined : () => setPendingDelete([sel])}
+      onToFactory={sel.type === 'routine' ? () => toFactoryMany([sel]) : undefined}
     />
-  );
+  ) : selectedNodes.length > 1 ? (
+    <MultiQuestBook
+      selectedNodes={selectedNodes}
+      model={model}
+      chapters={model.chapters}
+      editMode={edit}
+      sheet={ff.sheet}
+      onClose={() => setSelectedIds([])}
+      onSelectOne={(id) => setSelected(id)}
+      onUpdateMany={(patch, filter) => onUpdateMany(selectedNodes, patch, filter)}
+      onStatusMany={(s) => doStatusMany(selectedNodes, s)}
+      onDeleteMany={() => {
+        const deletable = selectedNodes.filter((n) => n.type !== 'goal');
+        if (deletable.length) setPendingDelete(deletable);
+      }}
+      onToFactoryMany={selectedNodes.some((n) => n.type === 'routine') ? () => toFactoryMany(selectedNodes) : undefined}
+    />
+  ) : null;
 
   return (
     <div data-view="achievements" className={`workshop-surface relative flex h-full w-full overflow-hidden ${ff.narrow ? 'flex-col' : ''}`}>
@@ -434,9 +505,10 @@ export function AchievementsView() {
             <ChapterMap
               key={chapter.id}
               chapter={chapter} model={model} nodes={nodes} positions={positions}
-              editable={editable} tool={tool} selectedId={selected} linkFrom={linkFrom} burstId={burst} focus={focus}
+              editable={editable} tool={tool} selectedIds={selectedIds} linkFrom={linkFrom} burstId={burst} focus={focus}
               sheet={ff.sheet} narrow={ff.narrow} fitFirst={ff.coarse || ff.narrow}
-              onOpen={(id) => setSelected(id)} onLinkClick={onLinkClick} onMove={onMove} onLineClick={onLineClick} onCreateAt={createAt}
+              onOpen={(id) => setSelected(id)} onSelectIds={setSelectedIds} onToggleSelect={toggleSelected}
+              onLinkClick={onLinkClick} onMoveMany={onMoveMany} onLineClick={onLineClick} onCreateAt={createAt}
             />
           ) : (
             <QuestList chapter={chapter} model={model} nodes={nodes} onOpen={setSelected} onComplete={doComplete} />
@@ -451,19 +523,29 @@ export function AchievementsView() {
       </main>
       {/* phones / iPad portrait: the quest book is a bottom sheet over the whole view */}
       {ff.sheet && <AnimatePresence>{book}</AnimatePresence>}
-      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(o) => { if (!o) setPendingDelete(null); }}>
+      <AlertDialog open={Boolean(pendingDelete?.length)} onOpenChange={(o) => { if (!o) setPendingDelete(null); }}>
         <AlertDialogContent className="aries-dialog">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete “{pendingDelete?.label}”?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {pendingDelete && pendingDelete.length > 1
+                ? `Delete ${pendingDelete.length} quests?`
+                : `Delete “${pendingDelete?.[0]?.label}”?`}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              {pendingDelete?.type === 'skill'
-                ? 'This chapter hub and its links are removed; its quests stay on the map (they move to whichever chapter they still connect to, or Unsorted). '
-                : `The ${pendingDelete?.type === 'routine' ? 'routine' : pendingDelete?.type === 'habit' ? 'habit' : 'quest'} and its links are removed from the map. `}
+              {pendingDelete && pendingDelete.length > 1 ? (
+                <>
+                  These {pendingDelete.length} nodes and their links are removed from the map ({pendingDelete.slice(0, 4).map((n) => `“${n.label}”`).join(', ')}{pendingDelete.length > 4 ? `, and ${pendingDelete.length - 4} more` : ''}).{' '}
+                </>
+              ) : pendingDelete?.[0]?.type === 'skill' ? (
+                'This chapter hub and its links are removed; its quests stay on the map (they move to whichever chapter they still connect to, or Unsorted). '
+              ) : (
+                `The ${pendingDelete?.[0]?.type === 'routine' ? 'routine' : pendingDelete?.[0]?.type === 'habit' ? 'habit' : 'quest'} and its links are removed from the map. `
+              )}
               A copy goes to the archive and you can undo right after.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogCancel>Keep {pendingDelete && pendingDelete.length > 1 ? 'them' : 'it'}</AlertDialogCancel>
             <AlertDialogAction onClick={() => void confirmDelete()} className="bg-[#b3261e] text-white hover:bg-[#931d17]" data-testid="confirm-delete">Delete</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -619,7 +701,9 @@ function editHint({ tool, tap, coarse, linkFrom, addType, all }: {
     const what = ADD_TYPES.find((a) => a.id === addType)?.label.toLowerCase() ?? 'quest';
     return `${tap} an empty spot on the grid to place a new ${what} there (or use Add now). It joins ${addType === 'skill' ? 'the goal as a new chapter' : all ? 'the nearest chapter' : 'this chapter'}.`;
   }
-  return `${coarse ? 'Drag a quest with your finger' : 'Drag a quest'} to move it (snaps to the grid). ${tap} a quest to open its book: Delete is under Complete. ${tap} a line to remove a link.${allNote}`;
+  return coarse
+    ? `Drag a quest with your finger to move it (snaps to the grid). ${tap} a quest to open its book: Delete is under Complete. ${tap} a line to remove a link.${allNote}`
+    : `Drag empty canvas to box-select · Shift/Ctrl-click to multi-select · Drag to move (snaps to the grid) · Space+drag or middle-drag to pan.${allNote}`;
 }
 
 const TOOL_DEFS: Array<{ id: EditTool; label: string; key: string; icon: React.ReactNode; title: string }> = [

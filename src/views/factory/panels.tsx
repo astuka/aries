@@ -361,6 +361,98 @@ export function Inspector({ node, outgoing, labelOf, onRename, onClose, onUnplac
   );
 }
 
+/** Group inspector for multi-selected machines/levers in Factory Build mode. */
+export function MultiInspector({ nodes, onSelectOne, onClose, onSetStatusAll, onUnplaceAll, onArchiveAll, compact }: {
+  compact?: boolean;
+  nodes: SkillNode[];
+  onSelectOne: (id: string) => void;
+  onClose: () => void;
+  onSetStatusAll: (status: SkillNodeStatus | null) => void;
+  onUnplaceAll: () => void;
+  onArchiveAll: () => void;
+}) {
+  const routines = nodes.filter(n => n.factoryKind !== 'lever');
+  const levers = nodes.filter(n => n.factoryKind === 'lever');
+  const count = nodes.length;
+  const heading = routines.length === count
+    ? `${count} machines selected`
+    : levers.length === count
+      ? `${count} levers selected`
+      : `${count} items selected`;
+  const allActive = routines.length > 0 && routines.every(n => !n.status);
+  const allDraft = routines.length > 0 && routines.every(n => n.status === 'draft');
+  const seg = (on: boolean) => cn(
+    'flex-1 rounded-[5px] px-2 py-1 text-sm font-semibold transition-colors pointer-coarse:min-h-10',
+    on ? 'bg-[hsl(var(--view-accent))] text-[hsl(24_30%_10%)]' : 'text-stone-400 hover:text-stone-200',
+  );
+
+  return (
+    <motion.aside
+      data-tray
+      key="factory-multi-inspector"
+      initial={compact ? false : { x: 24, opacity: 0 }}
+      animate={{ x: 0, opacity: 1 }}
+      exit={compact ? undefined : { x: 24, opacity: 0 }}
+      className={compact
+        ? cn(SHEET, 'min-h-0 space-y-3 overflow-y-auto overscroll-contain px-4 pb-3')
+        : 'pointer-events-auto max-h-full w-72 space-y-3 overflow-y-auto rounded-lg border border-black/60 bg-[hsl(24_10%_9%/0.95)] p-3 shadow-[var(--shadow-drop)]'}
+      style={compact ? { paddingBottom: 'calc(12px + var(--app-bottom-inset, 0px))' } : undefined}
+      data-testid="factory-multi-inspector"
+    >
+      {compact && <Grabber />}
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">Group selection</div>
+          <div className="font-display text-base text-stone-100">{heading}</div>
+        </div>
+        <button type="button" onClick={onClose} className="-mr-2 flex h-9 w-9 items-center justify-center text-stone-500 hover:text-stone-200 pointer-coarse:h-11 pointer-coarse:w-11" aria-label="Clear selection"><X className="h-4 w-4" /></button>
+      </div>
+      <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+        {nodes.map(n => (
+          <button
+            key={n.id}
+            type="button"
+            onClick={() => onSelectOne(n.id)}
+            title="Click to inspect just this item"
+            className="max-w-[140px] truncate rounded border border-stone-700 bg-black/35 px-2 py-0.5 text-[11px] text-stone-200 hover:border-stone-500"
+          >
+            {n.label}
+          </button>
+        ))}
+      </div>
+      {routines.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500">Status ({routines.length} routine{routines.length === 1 ? '' : 's'})</div>
+            {!allActive && !allDraft && <span className="text-[10px] italic text-stone-500">Mixed</span>}
+          </div>
+          <div className="flex gap-1 rounded-md border border-black/60 bg-black/30 p-1">
+            <button type="button" data-testid="factory-group-status-draft" onClick={() => onSetStatusAll('draft')} className={seg(allDraft)}>Draft</button>
+            <button type="button" data-testid="factory-group-status-active" onClick={() => onSetStatusAll(null)} className={seg(allActive)}>Active</button>
+          </div>
+          <div className="text-[11px] leading-snug text-stone-500">
+            Sets every selected routine to Draft (parked) or Active (counts at Next round).
+          </div>
+        </div>
+      )}
+      <div className="space-y-1.5 border-t border-black/50 pt-3">
+        {routines.length > 0 && (
+          <Button
+            variant="outline" size="sm" data-testid="factory-group-send-back"
+            className="w-full gap-1.5 border-stone-600 bg-white/5 text-stone-100 hover:bg-white/10 pointer-coarse:h-11"
+            onClick={onUnplaceAll}
+          ><Undo2 className="h-3.5 w-3.5" />Send {routines.length} back off the floor</Button>
+        )}
+        <Button
+          variant="ghost" size="sm" data-testid="factory-group-archive"
+          className="w-full gap-1.5 text-red-400 hover:bg-red-500/10 hover:text-red-300 pointer-coarse:h-11"
+          onClick={onArchiveAll}
+        ><Trash2 className="h-3.5 w-3.5" />{levers.length > 0 ? `Delete / archive ${count} items` : `Archive ${routines.length} routines`}</Button>
+      </div>
+    </motion.aside>
+  );
+}
+
 /** Draft = parked (no reset damage, no decay, not counted). Active = clears the status, so the machine counts at Next round. */
 function StatusSwitch({ status, onSetStatus }: { status: SkillNodeStatus | null; onSetStatus: (s: SkillNodeStatus | null) => void }) {
   const active = !status;
